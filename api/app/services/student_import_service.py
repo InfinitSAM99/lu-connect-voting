@@ -7,6 +7,9 @@ Responsibilities:
 3. Validate each row using Pydantic.
 4. Hash the ID number (if present).
 5. Insert into the database, handling uniqueness conflicts gracefully.
+
+Each row is inserted inside its own savepoint, so a database error on
+one row rolls back only that row and never discards earlier good rows.
 """
 from __future__ import annotations
 
@@ -57,6 +60,23 @@ class StudentImportResult:
         return len(self.errors)
 
 
+def _find_existing(
+    session: Session,
+    *,
+    university_id: uuid.UUID,
+    email: str,
+    admission_number: str,
+) -> UniversityMember | None:
+    """First member of this university with the same email or admission number."""
+    return session.execute(
+        select(UniversityMember).where(
+            UniversityMember.university_id == university_id,
+            (UniversityMember.email == email)
+            | (UniversityMember.admission_number == admission_number),
+        )
+    ).scalars().first()
+
+
 def process_student_csv(
     session: Session,
     *,
@@ -70,18 +90,17 @@ def process_student_csv(
     Returns a summary of the operation.
     """
     # 1. Read and decode the file
-    # We read the whole file into memory. For a CSV of 10,000 rows, this is ~1MB. Safe.
     try:
         content = file_stream.read().decode("utf-8-sig")  # utf-8-sig handles Excel BOM
     except UnicodeDecodeError:
         raise ValueError("File must be UTF-8 encoded text.")
-    
+
     reader = csv.DictReader(io.StringIO(content))
-    
+
     # 2. Validate headers
     if reader.fieldnames is None:
         raise ValueError("CSV file is empty or missing headers.")
-    
+
     actual_headers = set(reader.fieldnames)
     if not REQUIRED_HEADERS.issubset(actual_headers):
         missing = REQUIRED_HEADERS - actual_headers
@@ -92,48 +111,43 @@ def process_student_csv(
     success_count = 0
     errors: list[ImportErrorDetail] = []
     created_members: list[UniversityMember] = []
-    
-    # Batch insert preparation
-    # We will collect valid members and check against the DB in chunks
-    # to avoid N+1 queries.
-    
+
     for row_num, row in enumerate(reader, start=2):  # start=2 because header is row 1
         total_rows += 1
-        
+
         try:
             # Clean the row data
             cleaned = {k: v.strip() if isinstance(v, str) and v.strip() else None for k, v in row.items()}
-            # Fix empty string to None for optional fields
             for k in ["id_number", "profile_picture_url"]:
                 if k in cleaned and cleaned[k] == "":
                     cleaned[k] = None
-            
+
             # Pydantic validation
             data = CsvRowSchema(**cleaned)
-            
-            # Check for existing student in this university
-            existing = session.execute(
-                select(UniversityMember).where(
-                    UniversityMember.university_id == university_id,
-                    (UniversityMember.email == data.email) | 
-                    (UniversityMember.admission_number == data.admission_number)
-                )
-            ).scalar_one_or_none()
-            
+
+            # Emails are stored lowercased, so compare lowercased.
+            email = str(data.email).lower()
+
+            existing = _find_existing(
+                session,
+                university_id=university_id,
+                email=email,
+                admission_number=data.admission_number,
+            )
             if existing:
-                if existing.email == data.email:
+                if existing.email == email:
                     raise ValueError(f"Email {data.email} is already registered.")
-                if existing.admission_number == data.admission_number:
-                    raise ValueError(f"Admission number {data.admission_number} is already registered.")
-            
+                raise ValueError(
+                    f"Admission number {data.admission_number} is already registered."
+                )
+
             # Hash ID number if provided
             id_hash = security.hash_secret(data.id_number) if data.id_number else None
-            
-            # Create the member
+
             member = UniversityMember(
                 id=uuid.uuid4(),
                 university_id=university_id,
-                email=data.email.lower(),
+                email=email,
                 full_name=data.full_name,
                 role="student",
                 status="pending",
@@ -143,20 +157,21 @@ def process_student_csv(
                 course=data.course,
                 profile_picture_url=data.profile_picture_url,
             )
-            session.add(member)
-            session.flush() # Catch unique constraint violations immediately
+            # Savepoint: if the flush fails, only this row is rolled back.
+            with session.begin_nested():
+                session.add(member)
+                session.flush()
             success_count += 1
             created_members.append(member)
-            
+
         except ValidationError as e:
-            # Extract a clean error message from Pydantic
             error_msg = ", ".join(f"{err['loc'][0]}: {err['msg']}" for err in e.errors())
             errors.append(ImportErrorDetail(row_number=row_num, reason=error_msg))
         except ValueError as e:
             errors.append(ImportErrorDetail(row_number=row_num, reason=str(e)))
-        except IntegrityError as e:
-            # Catch database-level unique constraints we didn't catch in Python
-            session.rollback() # We must rollback the specific failed insert
+        except IntegrityError:
+            # Database-level unique constraint we didn't catch in Python.
+            # The savepoint already rolled back this row only.
             errors.append(ImportErrorDetail(row_number=row_num, reason="Database uniqueness violation."))
         except Exception as e:
             errors.append(ImportErrorDetail(row_number=row_num, reason=f"Unexpected error: {str(e)}"))
@@ -195,7 +210,7 @@ def process_student_csv(
                 result.activation_tokens.append((member.id, member.email, token))
         except student_auth_service.StudentAuthError as e:
             # Should be impossible here (we just created the member as
-            # pending student), but log and skip if it happens.
+            # a pending student), but log and skip if it happens.
             logger.warning(
                 "Could not issue activation token for %s: %s", member.email, e
             )

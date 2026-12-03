@@ -159,6 +159,17 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
     if matched is None:
         raise InvalidStudentToken("Invalid or expired token.")
 
+    # Lock the matched row and re-check it, so two simultaneous requests
+    # with the same token cannot both succeed.
+    matched = session.execute(
+        select(StudentAuthToken)
+        .where(StudentAuthToken.id == matched.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    if matched.consumed_at is not None:
+        raise InvalidStudentToken("Invalid or expired token.")
+
     member = session.get(UniversityMember, matched.member_id)
     if member is None:
         raise InvalidStudentToken("Member not found.")
@@ -166,6 +177,9 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
         raise InvalidStudentToken("Not a student account.")
     if member.status == "revoked":
         raise InvalidStudentToken("Account is revoked.")
+    if member.status == "pending" and matched.purpose == "login":
+        # Login links are for active students only.
+        raise InvalidStudentToken("Account is not active.")
 
     # Consume BEFORE issuing tokens (same discipline as admin codes).
     matched.consumed_at = now

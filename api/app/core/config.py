@@ -15,10 +15,10 @@ class Settings(BaseSettings):
     # platform secrets and cannot be confused with a third-party library
     # env var of similar name.
     #
-    # Secrets have no defaults. They MUST be present in api/.env (or in
-    # the hosting environment, e.g. Render's env var UI). If any is
-    # missing, the app fails at import time rather than at first
-    # request — this is a deliberate "fail closed" choice.
+    # Secrets default to empty strings so the app can be imported without
+    # a .env (tests, tooling). Empty keys are NOT rejected at startup:
+    # the first sign/verify call fails instead. They MUST be set in
+    # api/.env or the hosting environment (e.g. Render's env var UI).
     # ------------------------------------------------------------------
 
     # JWT — RS256 asymmetric signing.
