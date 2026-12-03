@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,6 +7,50 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = False
     DATABASE_URL: str = ""
+
+    # ------------------------------------------------------------------
+    # Milestone 2 — Authentication
+    #
+    # All values are prefixed LU_ so they are unambiguously LU INFINIT
+    # platform secrets and cannot be confused with a third-party library
+    # env var of similar name.
+    #
+    # Secrets have no defaults. They MUST be present in api/.env (or in
+    # the hosting environment, e.g. Render's env var UI). If any is
+    # missing, the app fails at import time rather than at first
+    # request — this is a deliberate "fail closed" choice.
+    # ------------------------------------------------------------------
+
+    # JWT — RS256 asymmetric signing.
+    # PEM contents are stored as single strings with literal "\n" for
+    # newlines; pydantic-settings does not interpolate backslashes, so
+    # the code that reads these will do .replace("\\n", "\n") once.
+    LU_JWT_PRIVATE_KEY_PEM: str = Field(default="")
+    LU_JWT_PUBLIC_KEY_PEM: str = Field(default="")
+    LU_JWT_ALGORITHM: str = "RS256"
+    LU_JWT_ISSUER: str = "lu-infinit"
+    LU_JWT_AUDIENCE_ADMIN: str = "lu-connect-voting-admin"
+
+    # Token lifespans (values in minutes / days; code converts to timedeltas).
+    LU_JWT_ACCESS_TTL_MINUTES: int = 15
+    LU_JWT_REFRESH_TTL_DAYS: int = 30
+
+    # OTP (one-time code) lifespans, per role.
+    LU_OTP_TTL_MINUTES_SUBADMIN: int = 10
+    LU_OTP_TTL_MINUTES_FOUNDING: int = 30
+
+    # OTP visible prefix — makes emailed codes recognizable and grep-able.
+    LU_OTP_PREFIX: str = "LU-"
+
+    # Resend (email delivery).
+    LU_RESEND_API_KEY: str = ""
+    LU_RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
+    LU_RESEND_FROM_NAME: str = "LU-Connect Voting"
+
+    # Test database (separate Neon project; never the production URL).
+    # Optional at import time so local dev doesn't require it, but
+    # pytest will fail if it's missing.
+    TEST_DATABASE_URL: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

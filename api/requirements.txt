@@ -1,3 +1,6 @@
+# ----------------------------------------------------------------------
+# Runtime dependencies
+# ----------------------------------------------------------------------
 alembic==1.20.1
 annotated-doc==0.0.7
 annotated-types==0.8.0
@@ -20,3 +23,37 @@ starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.55.0
+
+# ----------------------------------------------------------------------
+# Milestone 2 — Authentication
+# ----------------------------------------------------------------------
+# PyJWT + cryptography for RS256 signing/verification.
+PyJWT==2.15.1
+cryptography==51.0.0
+
+# Argon2id hashing for one-time codes, refresh tokens, and (later)
+# national ID hashes.
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+
+# Resend email delivery + its transitive HTTP deps.
+resend==2.56.2
+requests==2.34.2
+urllib3==2.8.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+
+# FastAPI form parsing.
+python-multipart==0.0.34
+
+# ----------------------------------------------------------------------
+# Test-only dependencies
+# ----------------------------------------------------------------------
+pytest==9.2.0
+pytest-asyncio==1.5.0
+httpx==0.29.0
+httpcore==1.0.9
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
