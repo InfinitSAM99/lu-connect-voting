@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** after Milestone 5a-ii (candidate routes + tests)
+**Last updated:** after Milestone 5 completion
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale.
 
@@ -39,7 +39,7 @@ cd ~/lu-connect-voting && cat > MILESTONES.md <<'EOF'
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** after Milestone 5a-ii (candidate routes + tests)
+**Last updated:** after Milestone 5 completion
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale.
 
@@ -231,7 +231,7 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies.
 - Date management with UTC storage
 - Backend-validated status transitions
 
-### Milestone 5 — Candidate Management 🟡 In progress (5a-ii done: routes + tests; 5b pending)
+### Milestone 5 — Candidate Management ✅ Complete
 - Candidate registration, approval, rejection, withdrawal
 - Freeze list when voting opens
 
