@@ -1,9 +1,11 @@
 from fastapi import FastAPI
 
+from app.core.config import settings
+
 app = FastAPI(
-    title="LU-CONNECT-VOTING API",
+    title=settings.APP_NAME,
     description="Backend API for the LU-CONNECT-VOTING platform",
-    version="0.1.0",
+    version=settings.APP_VERSION,
 )
 
 
