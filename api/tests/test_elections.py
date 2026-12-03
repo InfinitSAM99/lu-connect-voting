@@ -1,0 +1,241 @@
+"""
+Tests for election management endpoints.
+"""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core import security
+from app.models.election import Election
+from app.models.membership import UniversityMember
+from sqlalchemy import select
+
+
+def _headers(db_session, member_id):
+    m = db_session.get(UniversityMember, member_id)
+    token = security.sign_access_token(
+        member_id=str(m.id),
+        university_id=str(m.university_id),
+        role=m.role,
+        is_founding_admin=m.is_founding_admin,
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _future_dates():
+    now = datetime.now(timezone.utc)
+    return {
+        "starts_at": (now + timedelta(days=7)).isoformat(),
+        "ends_at": (now + timedelta(days=7, hours=10)).isoformat(),
+    }
+
+
+class TestElectionCRUD:
+    def test_create_election(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+
+        r = client.post(
+            "/elections",
+            json={"name": "2024 Council", "description": "Annual elections", **_future_dates()},
+            headers=headers,
+        )
+        assert r.status_code == 201, r.text
+        data = r.json()
+        assert data["name"] == "2024 Council"
+        assert data["status"] == "draft"
+        assert data["university_id"] == str(uni_id)
+
+    def test_create_election_with_past_dates_fails(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+        past = datetime.now(timezone.utc) - timedelta(days=2)
+        r = client.post(
+            "/elections",
+            json={
+                "name": "Old",
+                "starts_at": past.isoformat(),
+                "ends_at": (past + timedelta(hours=1)).isoformat(),
+            },
+            headers=headers,
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "invalid_dates"
+
+    def test_list_elections_is_tenant_scoped(self, client, db_session, make_founding_admin):
+        uni_a, admin_a = make_founding_admin(email="a@example.org")
+        uni_b, admin_b = make_founding_admin(email="b@example.org")
+
+        # Each admin creates one election
+        for admin_id, name in [(admin_a, "A Election"), (admin_b, "B Election")]:
+            r = client.post(
+                "/elections",
+                json={"name": name},
+                headers=_headers(db_session, admin_id),
+            )
+            assert r.status_code == 201
+
+        # Admin A sees only A's election
+        r = client.get("/elections", headers=_headers(db_session, admin_a))
+        assert r.status_code == 200
+        names = [e["name"] for e in r.json()]
+        assert names == ["A Election"]
+
+        # Admin B sees only B's election
+        r = client.get("/elections", headers=_headers(db_session, admin_b))
+        assert [e["name"] for e in r.json()] == ["B Election"]
+
+    def test_admin_cannot_view_other_university_election(self, client, db_session, make_founding_admin):
+        uni_a, admin_a = make_founding_admin(email="a@example.org")
+        uni_b, admin_b = make_founding_admin(email="b@example.org")
+
+        r = client.post(
+            "/elections", json={"name": "B Election"}, headers=_headers(db_session, admin_b)
+        )
+        b_election_id = r.json()["id"]
+
+        # A tries to fetch B's election
+        r = client.get(
+            f"/elections/{b_election_id}", headers=_headers(db_session, admin_a)
+        )
+        assert r.status_code == 404
+
+
+class TestPositions:
+    def test_add_position_to_draft_election(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+
+        r = client.post("/elections", json={"name": "Test Election"}, headers=headers)
+        if r.status_code != 201:
+            print(f"\n[DEBUG] create election failed: {r.status_code} {r.text}")
+        election_id = r.json()["id"]
+
+        r = client.post(
+            f"/elections/{election_id}/positions",
+            json={"title": "President", "display_order": 1, "candidate_slots": 5},
+            headers=headers,
+        )
+        assert r.status_code == 201, r.text
+        pos = r.json()
+        assert pos["title"] == "President"
+        assert pos["display_order"] == 1
+
+    def test_cannot_add_position_with_duplicate_title(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+        r = client.post("/elections", json={"name": "Test Election"}, headers=headers)
+        election_id = r.json()["id"]
+
+        body = {"title": "President", "display_order": 1}
+        r = client.post(f"/elections/{election_id}/positions", json=body, headers=headers)
+        assert r.status_code == 201
+
+        r = client.post(f"/elections/{election_id}/positions", json=body, headers=headers)
+        assert r.status_code == 400
+
+    def test_cannot_add_position_after_voting(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+        r = client.post(
+            "/elections", json={"name": "Test Election", **_future_dates()}, headers=headers
+        )
+        election_id = r.json()["id"]
+
+        # Progress status: draft -> nominations -> scheduled -> voting
+        for s in ("nominations", "scheduled", "voting"):
+            r = client.patch(
+                f"/elections/{election_id}/status",
+                json={"status": s},
+                headers=headers,
+            )
+            assert r.status_code == 200, r.text
+
+        # Now positions cannot be added
+        r = client.post(
+            f"/elections/{election_id}/positions",
+            json={"title": "Late", "display_order": 1},
+            headers=headers,
+        )
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "election_locked"
+
+
+class TestStatusTransitions:
+    def test_valid_transition_chain(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+        r = client.post(
+            "/elections", json={"name": "Test Election", **_future_dates()}, headers=headers
+        )
+        election_id = r.json()["id"]
+
+        chain = ["nominations", "scheduled", "voting", "closed", "certified", "archived"]
+        for s in chain:
+            r = client.patch(
+                f"/elections/{election_id}/status", json={"status": s}, headers=headers
+            )
+            assert r.status_code == 200, f"{s}: {r.text}"
+            assert r.json()["status"] == s
+
+    def test_invalid_transition_rejected(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+        r = client.post(
+            "/elections", json={"name": "Test Election", **_future_dates()}, headers=headers
+        )
+        election_id = r.json()["id"]
+
+        # draft -> voting is NOT allowed
+        r = client.patch(
+            f"/elections/{election_id}/status",
+            json={"status": "voting"},
+            headers=headers,
+        )
+        assert r.status_code == 409
+        assert r.json()["detail"]["error"] == "invalid_transition"
+
+    def test_cannot_schedule_without_dates(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        headers = _headers(db_session, admin_id)
+        r = client.post("/elections", json={"name": "Test Election"}, headers=headers)
+        election_id = r.json()["id"]
+
+        # draft -> nominations OK
+        r = client.patch(
+            f"/elections/{election_id}/status", json={"status": "nominations"}, headers=headers
+        )
+        assert r.status_code == 200
+
+        # nominations -> scheduled should fail (no dates set)
+        r = client.patch(
+            f"/elections/{election_id}/status", json={"status": "scheduled"}, headers=headers
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"]["error"] == "invalid_dates"
+
+
+class TestElectionAuth:
+    def test_student_cannot_create_election(self, client, db_session, make_founding_admin):
+        uni_id, admin_id = make_founding_admin()
+        student = UniversityMember(
+            id=uuid.uuid4(),
+            university_id=uni_id,
+            email="s@example.org",
+            full_name="S",
+            role="student",
+            status="active",
+            is_founding_admin=False,
+            admission_number="S001",
+        )
+        db_session.add(student)
+        db_session.commit()
+
+        r = client.post(
+            "/elections", json={"name": "Test Election"}, headers=_headers(db_session, student.id)
+        )
+        assert r.status_code == 401

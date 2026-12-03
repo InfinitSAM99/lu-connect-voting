@@ -1,0 +1,169 @@
+"""
+Election management logic.
+
+Enforces:
+- Tenant isolation (every query scoped by university_id).
+- Status transitions via an explicit state machine.
+- Date consistency (ends_at > starts_at).
+- Locking: positions cannot be modified once voting opens.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.election import Election, ElectionPosition
+from app.schemas.election import ElectionCreateRequest, PositionCreateRequest
+
+logger = logging.getLogger(__name__)
+
+
+class ElectionError(Exception):
+    """Base class for election errors."""
+
+
+class ElectionNotFound(ElectionError):
+    """The election does not exist or does not belong to this university."""
+
+
+class InvalidStatusTransition(ElectionError):
+    """The requested status change is not allowed by the state machine."""
+
+
+class ElectionLocked(ElectionError):
+    """The election is no longer in draft; cannot modify structure."""
+
+
+class InvalidElectionDates(ElectionError):
+    """The provided dates are invalid."""
+
+
+# The state machine
+VALID_TRANSITIONS = {
+    "draft": {"nominations", "archived"},
+    "nominations": {"scheduled", "draft", "archived"},
+    "scheduled": {"voting", "nominations", "archived"},
+    "voting": {"closed", "archived"},
+    "closed": {"certified", "archived"},
+    "certified": {"archived"},
+    "archived": set(),  # terminal
+}
+
+
+def _load_election(
+    session: Session, *, election_id: uuid.UUID, university_id: uuid.UUID
+) -> Election:
+    election = session.execute(
+        select(Election).where(
+            Election.id == election_id,
+            Election.university_id == university_id,
+        )
+    ).scalar_one_or_none()
+    if election is None:
+        raise ElectionNotFound("Election not found in your university.")
+    return election
+
+
+def create_election(
+    session: Session,
+    *,
+    university_id: uuid.UUID,
+    data: ElectionCreateRequest,
+) -> Election:
+    now = datetime.now(timezone.utc)
+    if data.starts_at and data.starts_at < now:
+        raise InvalidElectionDates("starts_at must be in the future.")
+    if data.ends_at and data.ends_at < now:
+        raise InvalidElectionDates("ends_at must be in the future.")
+
+    election = Election(
+        id=uuid.uuid4(),
+        university_id=university_id,
+        name=data.name,
+        description=data.description,
+        status="draft",
+        starts_at=data.starts_at,
+        ends_at=data.ends_at,
+    )
+    session.add(election)
+    session.flush()
+    logger.info("Created election %s for university %s", election.id, university_id)
+    return election
+
+
+def update_election_status(
+    session: Session,
+    *,
+    election_id: uuid.UUID,
+    university_id: uuid.UUID,
+    new_status: str,
+) -> Election:
+    election = _load_election(
+        session, election_id=election_id, university_id=university_id
+    )
+
+    if new_status == election.status:
+        return election  # Idempotent
+
+    allowed = VALID_TRANSITIONS.get(election.status, set())
+    if new_status not in allowed:
+        raise InvalidStatusTransition(
+            f"Cannot transition from '{election.status}' to '{new_status}'. "
+            f"Allowed: {sorted(allowed)}"
+        )
+
+    # Additional guardrails
+    if new_status in ("scheduled", "voting") and not (election.starts_at and election.ends_at):
+        raise InvalidElectionDates(
+            "Cannot schedule or open voting without starts_at and ends_at."
+        )
+
+    election.status = new_status
+    session.flush()
+    logger.info("Election %s transitioned %s -> %s", election.id, election.status, new_status)
+    return election
+
+
+def add_position(
+    session: Session,
+    *,
+    election_id: uuid.UUID,
+    university_id: uuid.UUID,
+    data: PositionCreateRequest,
+) -> ElectionPosition:
+    election = _load_election(
+        session, election_id=election_id, university_id=university_id
+    )
+
+    if election.status != "draft":
+        raise ElectionLocked(
+            f"Cannot add positions once election is '{election.status}'."
+        )
+
+    # Check for duplicate title within the election
+    existing = session.execute(
+        select(ElectionPosition).where(
+            ElectionPosition.election_id == election_id,
+            ElectionPosition.title == data.title,
+        )
+    ).scalar_one_or_none()
+    if existing:
+        raise ElectionError(f"Position '{data.title}' already exists in this election.")
+
+    position = ElectionPosition(
+        id=uuid.uuid4(),
+        election_id=election_id,
+        title=data.title,
+        description=data.description,
+        display_order=data.display_order,
+        candidate_slots=data.candidate_slots,
+        is_required=data.is_required,
+    )
+    session.add(position)
+    session.flush()
+    logger.info("Added position %s to election %s", position.id, election_id)
+    return position
