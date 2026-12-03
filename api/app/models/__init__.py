@@ -5,6 +5,11 @@ from app.models.election import (
     ElectionPosition,
     Candidate,
 )
+from app.models.membership import (
+    UniversityMember,
+    AdminInvitationCode,
+    AdminSession,
+)
 
 __all__ = [
     "Base",
@@ -12,4 +17,7 @@ __all__ = [
     "Election",
     "ElectionPosition",
     "Candidate",
+    "UniversityMember",
+    "AdminInvitationCode",
+    "AdminSession",
 ]
