@@ -14,6 +14,7 @@ from app.models.integration import (
     StudentImportBatch,
     UniversityApiKey,
 )
+from app.models.student_auth import StudentAuthToken
 
 __all__ = [
     "Base",
@@ -26,4 +27,5 @@ __all__ = [
     "AdminSession",
     "StudentImportBatch",
     "UniversityApiKey",
+    "StudentAuthToken",
 ]

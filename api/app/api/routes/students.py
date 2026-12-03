@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.database import get_db
 from app.api.deps import CurrentMember, require_admin
-from app.schemas.student import ImportResponse
+from app.schemas.student import ActivationTokenPreview, ImportResponse
 from app.services.student_import_service import process_student_csv
 
 logger = logging.getLogger(__name__)
@@ -72,4 +72,8 @@ def import_students_route(
         success_count=result.success,
         error_count=result.error_count,
         errors=result.errors,
+        activation_tokens=[
+            ActivationTokenPreview(member_id=mid, email=em, token=tok)
+            for mid, em, tok in result.activation_tokens
+        ],
     )

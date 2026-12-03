@@ -15,12 +15,26 @@ class ImportErrorDetail(BaseModel):
     reason: str = Field(..., description="Human-readable reason for the failure.")
 
 
+class ActivationTokenPreview(BaseModel):
+    """Dev-mode only: preview of an activation token. Never returned in production."""
+    member_id: UUID
+    email: str
+    token: str = Field(..., description="Dev-mode only: the plaintext activation token.")
+
+
 class ImportResponse(BaseModel):
     batch_id: UUID
     total_rows: int
     success_count: int
     error_count: int
     errors: list[ImportErrorDetail] = Field(default_factory=list)
+    # Dev-mode only: when Resend API key is absent, this contains activation
+    # tokens so the admin can test the activation flow without email.
+    # In production (Resend configured), this will always be an empty list.
+    activation_tokens: list[ActivationTokenPreview] = Field(
+        default_factory=list,
+        description="Dev-mode only: plaintext activation tokens for testing. Empty in production.",
+    )
 
 
 class ApiKeyCreateRequest(BaseModel):

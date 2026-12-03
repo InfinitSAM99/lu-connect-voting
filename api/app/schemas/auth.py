@@ -177,3 +177,23 @@ class RevokeAllResponse(BaseModel):
         description="Number of active sessions invalidated.",
     )
     member_status: Literal["revoked"]
+
+# ======================================================================
+# Student authentication schemas
+# ======================================================================
+
+class StudentActivateRequest(BaseModel):
+    token: str = Field(
+        ...,
+        min_length=10,
+        max_length=200,
+        description="The magic link token received by email.",
+    )
+
+
+class StudentActivateResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_in: int
+    member: MemberPublic

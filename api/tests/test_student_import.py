@@ -222,3 +222,101 @@ class TestStudentImport:
 
         # Our get_current_member dependency currently requires role='admin'
         assert response.status_code == 401
+
+# ======================================================================
+# Activation flow (end-to-end)
+# ======================================================================
+
+class TestStudentActivation:
+    def test_import_returns_activation_tokens_in_dev_mode(
+        self, client: TestClient, db_session, make_founding_admin
+    ):
+        """In dev mode (no Resend key), the import response should include tokens."""
+        uni_id, admin_id = make_founding_admin()
+        headers = _get_admin_headers(db_session, admin_id)
+
+        csv_data = _make_csv(
+            ["admission_number", "full_name", "email", "course"],
+            [["S001", "Alice", "alice@example.org", "Math"]],
+        )
+        response = client.post(
+            "/students/import",
+            files={"file": ("students.csv", csv_data, "text/csv")},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["activation_tokens"]) == 1
+        assert data["activation_tokens"][0]["email"] == "alice@example.org"
+        assert data["activation_tokens"][0]["token"].startswith("lu_activate_")
+
+    def test_full_activation_flow(
+        self, client: TestClient, db_session, make_founding_admin
+    ):
+        """End-to-end: import -> get token -> activate -> verify DB."""
+        from sqlalchemy import select
+        from app.models.membership import UniversityMember
+
+        uni_id, admin_id = make_founding_admin()
+        headers = _get_admin_headers(db_session, admin_id)
+
+        csv_data = _make_csv(
+            ["admission_number", "full_name", "email", "course"],
+            [["S001", "Alice", "alice@example.org", "Math"]],
+        )
+        response = client.post(
+            "/students/import",
+            files={"file": ("students.csv", csv_data, "text/csv")},
+            headers=headers,
+        )
+        assert response.status_code == 200
+        token = response.json()["activation_tokens"][0]["token"]
+
+        # Student has 'pending' status
+        student = db_session.execute(
+            select(UniversityMember).where(UniversityMember.email == "alice@example.org")
+        ).scalar_one()
+        assert student.status == "pending"
+
+        # Activate
+        act_resp = client.post(
+            "/auth/student/activate",
+            json={"token": token},
+        )
+        assert act_resp.status_code == 200
+        body = act_resp.json()
+        assert "access_token" in body
+        assert body["refresh_token"].startswith("lu_rt_")
+        assert body["member"]["email"] == "alice@example.org"
+        assert body["member"]["status"] == "active"
+
+        # Verify DB state flipped
+        db_session.expire_all()
+        refreshed = db_session.get(UniversityMember, student.id)
+        assert refreshed.status == "active"
+
+    def test_cannot_activate_same_token_twice(
+        self, client: TestClient, db_session, make_founding_admin
+    ):
+        uni_id, admin_id = make_founding_admin()
+        headers = _get_admin_headers(db_session, admin_id)
+
+        csv_data = _make_csv(
+            ["admission_number", "full_name", "email", "course"],
+            [["S001", "Alice", "alice@example.org", "Math"]],
+        )
+        response = client.post(
+            "/students/import",
+            files={"file": ("students.csv", csv_data, "text/csv")},
+            headers=headers,
+        )
+        token = response.json()["activation_tokens"][0]["token"]
+
+        # First activation works
+        first = client.post("/auth/student/activate", json={"token": token})
+        assert first.status_code == 200
+
+        # Second activation fails (token consumed)
+        second = client.post("/auth/student/activate", json={"token": token})
+        assert second.status_code == 401
+        assert second.json()["detail"]["error"] == "invalid_token"

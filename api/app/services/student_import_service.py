@@ -22,6 +22,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import security
+from app.core.config import settings
+from app.services import student_auth_service
 from app.models.integration import StudentImportBatch
 from app.models.membership import UniversityMember
 from app.schemas.student import ImportErrorDetail
@@ -48,6 +50,7 @@ class StudentImportResult:
         self.total = total
         self.success = success
         self.errors = errors
+        self.activation_tokens: list[tuple[uuid.UUID, str, str]] = []  # (member_id, email, token)
 
     @property
     def error_count(self) -> int:
@@ -88,6 +91,7 @@ def process_student_csv(
     total_rows = 0
     success_count = 0
     errors: list[ImportErrorDetail] = []
+    created_members: list[UniversityMember] = []
     
     # Batch insert preparation
     # We will collect valid members and check against the DB in chunks
@@ -142,6 +146,7 @@ def process_student_csv(
             session.add(member)
             session.flush() # Catch unique constraint violations immediately
             success_count += 1
+            created_members.append(member)
             
         except ValidationError as e:
             # Extract a clean error message from Pydantic
@@ -169,9 +174,30 @@ def process_student_csv(
     session.add(batch)
     session.flush()
 
-    return StudentImportResult(
+    result = StudentImportResult(
         batch_id=batch.id,
         total=total_rows,
         success=success_count,
         errors=errors,
     )
+
+    # Generate activation tokens for every successfully-created student.
+    # In dev mode (no Resend API key), we return the plaintext tokens in
+    # the response so the admin can test the flow. In production, they
+    # will be emailed instead and never appear in the response.
+    dev_mode = not settings.LU_RESEND_API_KEY
+    for member in created_members:
+        try:
+            token = student_auth_service.issue_activation_token(
+                session, member_id=member.id
+            )
+            if dev_mode:
+                result.activation_tokens.append((member.id, member.email, token))
+        except student_auth_service.StudentAuthError as e:
+            # Should be impossible here (we just created the member as
+            # pending student), but log and skip if it happens.
+            logger.warning(
+                "Could not issue activation token for %s: %s", member.email, e
+            )
+
+    return result
