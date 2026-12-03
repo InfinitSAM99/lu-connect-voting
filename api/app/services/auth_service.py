@@ -56,7 +56,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -553,7 +553,10 @@ def revoke_all_sessions(
       - Caller must be an active founding admin.
       - Target must exist, be in the same university, be role='admin',
         and NOT be the caller themselves.
-      - All AdminSession rows for the target get expires_at = now().
+      - All live AdminSession rows for the target get expires_at
+        collapsed to created_at + 1 microsecond, so they are
+        immediately rejected by _load_live_session_for_refresh
+        without violating ck_session_expiry_after_creation.
       - Target's status becomes 'revoked'.
 
     Returns the number of sessions expired. Does NOT commit; caller does.
@@ -584,14 +587,26 @@ def revoke_all_sessions(
         # Idempotent: return 0 rather than erroring, so retries are safe.
         return 0
 
-    now = datetime.now(timezone.utc)
+    # Revoke by collapsing expiry to created_at + 1 microsecond.
+    # Rationale:
+    # - The check constraint ck_session_expiry_after_creation requires
+    #   expires_at > created_at. Setting expires_at = now() would
+    #   violate it whenever now <= created_at, which happens if the
+    #   revocation runs in the same second as session creation or if
+    #   the DB clock and Python clock differ.
+    # - created_at + 1 microsecond is always > created_at (satisfies
+    #   the constraint) and always <= now (since created_at is in the
+    #   past by the time any caller exists), so the session is
+    #   immediately rejected by _load_live_session_for_refresh.
+    # - We filter on expires_at > now() so already-expired sessions
+    #   don't count toward revoked_count.
     result = session.execute(
         update(AdminSession)
         .where(
             AdminSession.member_id == target.id,
-            AdminSession.expires_at > now,
+            AdminSession.expires_at > func.now(),
         )
-        .values(expires_at=now)
+        .values(expires_at=AdminSession.created_at + text("interval '1 microsecond'"))
     )
     revoked_count = result.rowcount or 0
 
