@@ -133,3 +133,18 @@ def get_current_member(
         role=member.role,
         is_founding_admin=member.is_founding_admin,
     )
+
+
+def require_admin(
+    member: CurrentMember = Depends(get_current_member),
+) -> CurrentMember:
+    """
+    Strict dependency: only admins can proceed. Non-admin roles
+    (like students) get 403.
+    """
+    if member.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error": "forbidden", "message": "Admin privileges required."},
+        )
+    return member

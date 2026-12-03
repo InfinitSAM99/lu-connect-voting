@@ -10,6 +10,10 @@ from app.models.membership import (
     AdminInvitationCode,
     AdminSession,
 )
+from app.models.integration import (
+    StudentImportBatch,
+    UniversityApiKey,
+)
 
 __all__ = [
     "Base",
@@ -20,4 +24,6 @@ __all__ = [
     "UniversityMember",
     "AdminInvitationCode",
     "AdminSession",
+    "StudentImportBatch",
+    "UniversityApiKey",
 ]

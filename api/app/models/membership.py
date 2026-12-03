@@ -1,26 +1,15 @@
 """
 Membership, roles, admin invitation codes and admin sessions.
 
-Security notes (enforced at the schema level, implemented at the service layer):
-
-- `university_members.national_id_hash` stores ONLY a one-way hash of the
-  student's national ID. The plaintext national ID must NEVER be written to
-  the database. Hashing algorithm (e.g. Argon2id with per-row salt encoded
-  in the hash string) is decided at the service layer in Milestone 2.
-- `admin_invitation_codes.code_hash` stores ONLY a one-way hash of the
-  one-time code. The plaintext code is shown once (in the email) and never
+Security notes:
+- `university_members.id_number_hash` stores ONLY a one-way hash of the
+  student's national ID or birth certificate number. Plaintext is never
   stored.
-- `admin_sessions.token_hash` stores ONLY a one-way hash of the session
-  token. The plaintext token is returned to the client once and never
-  stored.
-- All hash columns are TEXT (not VARCHAR) because Argon2id hashes exceed
-  typical VARCHAR limits and their length is fixed per algorithm version.
+- `admin_invitation_codes.code_hash` stores ONLY a one-way hash.
+- `admin_sessions.token_hash` stores ONLY a one-way hash.
 - No hash column has a default value. Callers MUST supply a hash explicitly.
-  This makes it impossible for the database to silently accept a plaintext
-  value by accident.
 """
 import uuid
-
 from datetime import datetime
 
 from sqlalchemy import (
@@ -62,9 +51,11 @@ class UniversityMember(Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
 
-    # Student-only fields. NULL for admins.
-    national_id_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Student-only fields
+    id_number_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     admission_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    course: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    profile_picture_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -89,28 +80,28 @@ class UniversityMember(Base):
         ),
         # Student fields only make sense for students.
         CheckConstraint(
-            "role = 'student' OR (national_id_hash IS NULL AND admission_number IS NULL)",
+            "role = 'student' OR (id_number_hash IS NULL AND admission_number IS NULL AND course IS NULL AND profile_picture_url IS NULL)",
             name="ck_member_student_fields_only_for_students",
         ),
-        # A student row must have both national_id_hash and admission_number.
+        # A student row must have an admission_number. id_number_hash is now optional.
         CheckConstraint(
-            "role <> 'student' OR (national_id_hash IS NOT NULL AND admission_number IS NOT NULL)",
-            name="ck_member_student_fields_required",
+            "role <> 'student' OR admission_number IS NOT NULL",
+            name="ck_member_student_admission_required",
         ),
-        # Unique email per university (admins and students alike).
+        # Unique email per university.
         Index(
             "uq_member_university_email",
             "university_id",
             "email",
             unique=True,
         ),
-        # One student per national ID per university.
+        # One student per ID number per university (if provided).
         Index(
-            "uq_member_university_national_id_hash",
+            "uq_member_university_id_number_hash",
             "university_id",
-            "national_id_hash",
+            "id_number_hash",
             unique=True,
-            postgresql_where=text("national_id_hash IS NOT NULL"),
+            postgresql_where=text("id_number_hash IS NOT NULL"),
         ),
         # One admission number per university.
         Index(
@@ -153,7 +144,6 @@ class AdminInvitationCode(Base):
         nullable=False,
         index=True,
     )
-    # One-way hash of the plaintext code. Never store plaintext.
     code_hash: Mapped[str] = mapped_column(Text, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -185,7 +175,6 @@ class AdminSession(Base):
         nullable=False,
         index=True,
     )
-    # One-way hash of the plaintext session token. Never store plaintext.
     token_hash: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     device_label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

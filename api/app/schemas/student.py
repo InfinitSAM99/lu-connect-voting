@@ -1,0 +1,43 @@
+"""
+Pydantic schemas for student imports and profiles.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+
+class ImportErrorDetail(BaseModel):
+    row_number: int = Field(..., description="1-based row index in the CSV (header is row 1, so first data row is row 2).")
+    reason: str = Field(..., description="Human-readable reason for the failure.")
+
+
+class ImportResponse(BaseModel):
+    batch_id: UUID
+    total_rows: int
+    success_count: int
+    error_count: int
+    errors: list[ImportErrorDetail] = Field(default_factory=list)
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100, description="A label, e.g. 'JKUAT ERP System'.")
+
+
+class ApiKeyCreateResponse(BaseModel):
+    id: UUID
+    name: str
+    api_key: str = Field(..., description="The plaintext API key. Shown ONLY once, never stored.")
+    created_at: datetime
+
+
+class ApiKeyPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    
+    id: UUID
+    name: str
+    created_at: datetime
+    revoked_at: datetime | None

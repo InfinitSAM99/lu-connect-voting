@@ -192,3 +192,34 @@ def make_founding_admin(db_session: Session, make_university):
         db_session.commit()
         return uni_id, member_id
     return _make
+
+# ======================================================================
+# TestClient fixture
+#
+# Opens a fresh session per request so the route and the test do not
+# share a session object (which would cause "transaction already
+# begun" errors under FastAPI 0.165).
+# ======================================================================
+
+@pytest.fixture()
+def client(test_engine):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from app.api import database as db_module
+    from app.main import app
+
+    factory = sessionmaker(bind=test_engine, expire_on_commit=False)
+
+    def _override_get_db():
+        s = factory()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[db_module.get_db] = _override_get_db
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()

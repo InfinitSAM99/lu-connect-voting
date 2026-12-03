@@ -153,6 +153,38 @@ def generate_refresh_token() -> tuple[str, str]:
     return raw, f"lu_rt_{raw}"
 
 
+def generate_university_api_key() -> tuple[str, str]:
+    """
+    Generate a complex integration API key for external university systems.
+    
+    Returns (plaintext, hash):
+      - plaintext: "infinit_live_sk_" + 64 hex characters
+      - hash: Argon2id hash of the plaintext
+    
+    The plaintext is shown to the admin ONCE. Only the hash is stored.
+    """
+    # 32 bytes of entropy = 64 hex characters. Impossible to brute-force.
+    random_part = secrets.token_hex(32)
+    plaintext = f"infinit_live_sk_{random_part}"
+    return plaintext, hash_secret(plaintext)
+
+
+def generate_activation_token() -> tuple[str, str]:
+    """
+    Generate a token for a student to activate their account via email link.
+    
+    Returns (plaintext, hash):
+      - plaintext: "lu_activate_" + 32 URL-safe characters
+      - hash: Argon2id hash of the plaintext
+    
+    This token is included in the activation email. The student clicks the
+    link, and the frontend sends the token back to the backend to activate.
+    """
+    random_part = secrets.token_urlsafe(32)
+    plaintext = f"lu_activate_{random_part}"
+    return plaintext, hash_secret(plaintext)
+
+
 def generate_secure_token(num_bytes: int = 32) -> str:
     """
     Generic secure random token (base64url). Used for any purpose that

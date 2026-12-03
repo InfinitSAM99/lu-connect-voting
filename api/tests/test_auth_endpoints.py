@@ -4,15 +4,7 @@ HTTP-level tests through FastAPI's TestClient.
 These tests go through the full FastAPI pipeline:
   request parsing → Pydantic validation → auth dependency → route
   → service layer → DB → response serialization → error mapping
-
-Design: each test builds its own minimal DB state via the fixtures,
-then exercises the endpoint and asserts the HTTP response.
-Everything runs inside the rollback transaction from conftest.
-
-Auth service functions are NOT mocked (except email); the goal is
-to test the real end-to-end behavior through HTTP.
 """
-
 from __future__ import annotations
 
 import uuid
@@ -29,46 +21,6 @@ from app.models.membership import (
     UniversityMember,
 )
 from app.services import auth_service
-
-
-@pytest.fixture()
-def client(test_engine):
-    """
-    TestClient whose get_db override opens a FRESH session per request
-    from the test engine. This mirrors production (routes get a fresh
-    session per request) and avoids the "transaction already begun"
-    error that happens when the test session and the route session are
-    the same object.
-
-    Setup writes in the test session must call db_session.commit()
-    for the route to see them.
-    """
-    from sqlalchemy.orm import sessionmaker
-    from app.api import database as db_module
-
-    factory = sessionmaker(bind=test_engine, expire_on_commit=False)
-
-    def _override_get_db():
-        s = factory()
-        try:
-            yield s
-        finally:
-            s.close()
-
-    app.dependency_overrides[db_module.get_db] = _override_get_db
-    try:
-        with TestClient(app) as c:
-            yield c
-    finally:
-        app.dependency_overrides.clear()
-
-
-def _dump(r):
-    """Print the response body so failures are diagnosable."""
-    try:
-        print(f"\n[DEBUG] status={r.status_code} body={r.json()}")
-    except Exception:
-        print(f"\n[DEBUG] status={r.status_code} body=<unparseable>")
 
 
 def _login_as_founding(
@@ -239,7 +191,6 @@ class TestRefreshEndpoint:
         body = r.json()
         assert body["token_type"] == "Bearer"
         assert body["expires_in"] > 0
-        # Verify the new access token is valid
         claims = security.verify_access_token(body["access_token"])
         assert claims["sub"] == str(consumed.member.id)
 
@@ -251,7 +202,6 @@ class TestRefreshEndpoint:
         assert r.json()["detail"]["error"] == "invalid_refresh_token"
 
     def test_unknown_token_returns_401(self, client, db_session):
-        # No sessions exist in this test — any lu_rt_ value should fail
         r = client.post(
             "/auth/refresh", json={"refresh_token": "lu_rt_" + "A" * 43}
         )
@@ -387,10 +337,6 @@ class TestRevokeAllEndpoint:
         assert body["sessions_revoked"] >= 1
         assert body["member_status"] == "revoked"
 
-        # Confirm the target is now revoked in the DB.
-        # The route committed via get_db; expire the identity map so
-        # the next get() does a fresh SELECT instead of returning the
-        # stale pre-route object.
         db_session.expire_all()
         refreshed = db_session.get(UniversityMember, sub.member.id)
         assert refreshed.status == "revoked"

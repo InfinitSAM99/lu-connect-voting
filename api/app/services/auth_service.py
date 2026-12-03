@@ -350,7 +350,7 @@ def issue_code_for_sub_admin(
             role="admin",
             status="pending",
             is_founding_admin=False,
-            national_id_hash=None,
+            id_number_hash=None,
             admission_number=None,
         )
         session.add(target)
