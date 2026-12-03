@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** after Milestone 2 completion
+**Last updated:** after Milestone 5a-ii (candidate routes + tests)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale.
 
@@ -39,7 +39,7 @@ cd ~/lu-connect-voting && cat > MILESTONES.md <<'EOF'
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** after Milestone 2 completion
+**Last updated:** after Milestone 5a-ii (candidate routes + tests)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale.
 
@@ -226,12 +226,12 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies.
 - Student auth flow (OCR or CSV+password — design decision pending)
 - Feeds Milestone 6 (voting)
 
-### Milestone 4 — Election Management APIs ⬜ Not started
+### Milestone 4 — Election Management APIs ✅ Complete
 - CRUD for elections, positions, status transitions
 - Date management with UTC storage
 - Backend-validated status transitions
 
-### Milestone 5 — Candidate Management ⬜ Not started
+### Milestone 5 — Candidate Management 🟡 In progress (5a-ii done: routes + tests; 5b pending)
 - Candidate registration, approval, rejection, withdrawal
 - Freeze list when voting opens
 
