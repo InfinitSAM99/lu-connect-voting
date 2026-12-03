@@ -1,21 +1,23 @@
 """
 Database session dependency for FastAPI routes.
 
-One session per request. Yields the session inside an implicit
-transaction. If the route handler raises, the transaction rolls
-back automatically. If it returns normally, the session is closed
-(but NOT committed — the service layer commits, or the route does,
-depending on the pattern used).
+Design: the DEPENDENCY does not commit. Routes call db.commit()
+explicitly before returning, or let exceptions propagate to
+db.rollback(). This is deliberate:
 
-Design: routes wrap their service call in `with session.begin():`.
-That way:
-- Everything in the block is atomic.
-- If the service raises, the whole transaction rolls back.
-- If the block succeeds, everything commits.
+- FastAPI 0.165 tears down `yield` dependencies via aclose(),
+  which raises GeneratorExit at the yield point. Code after the
+  yield (like a commit) does not run. Relying on the dependency
+  to commit is therefore unsafe on current FastAPI.
+- Making the route own the transaction boundary is explicit,
+  testable, and doesn't depend on framework internals.
 
-This is safer than relying on implicit commits from the session
-middleware, because it's explicit and testable.
+Public functions in app/services/ never commit — they flush and
+return. This dependency yields a session; the route decides when
+to commit.
 """
+
+from __future__ import annotations
 
 from collections.abc import Iterator
 
@@ -25,12 +27,11 @@ from app.core.database import SessionLocal
 
 
 def get_db() -> Iterator[Session]:
-    """
-    FastAPI dependency. Yields a SQLAlchemy Session bound to the
-    current request. Closed on request completion. Does NOT commit.
-    """
     session = SessionLocal()
     try:
         yield session
     finally:
+        # Close (not commit). Any uncommitted work is discarded, which
+        # is the correct behavior for error paths. Successful paths
+        # already committed inside the route handler.
         session.close()

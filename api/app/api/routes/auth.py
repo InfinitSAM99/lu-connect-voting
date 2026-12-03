@@ -108,12 +108,16 @@ def consume_code_route(
     db: Session = Depends(get_db),
 ) -> ConsumeCodeResponse:
     try:
-        with db.begin():
-            result = auth_service.consume_code(
-                db, email=body.email, code=body.code
-            )
+        result = auth_service.consume_code(
+            db, email=body.email, code=body.code
+        )
+        db.commit()
     except auth_service.AuthError as exc:
+        db.rollback()
         raise _http_from_auth_error(exc)
+    except Exception:
+        db.rollback()
+        raise
 
     return ConsumeCodeResponse(
         access_token=result.access_token,
@@ -140,12 +144,16 @@ def refresh_route(
     db: Session = Depends(get_db),
 ) -> TokenRefreshResponse:
     try:
-        with db.begin():
-            new_access = auth_service.refresh_access_token(
-                db, refresh_token=body.refresh_token
-            )
+        new_access = auth_service.refresh_access_token(
+            db, refresh_token=body.refresh_token
+        )
+        db.commit()
     except auth_service.AuthError as exc:
+        db.rollback()
         raise _http_from_auth_error(exc)
+    except Exception:
+        db.rollback()
+        raise
 
     return TokenRefreshResponse(
         access_token=new_access,
@@ -175,20 +183,18 @@ def issue_code_route(
     db: Session = Depends(get_db),
 ) -> IssueCodeResponse:
     try:
-        with db.begin():
-            result = auth_service.issue_code_for_sub_admin(
-                db,
-                caller_member_id=caller.id,
-                target_email=body.email,
-                target_full_name=body.full_name,
-            )
+        result = auth_service.issue_code_for_sub_admin(
+            db,
+            caller_member_id=caller.id,
+            target_email=body.email,
+            target_full_name=body.full_name,
+        )
+        db.commit()
     except auth_service.AuthError as exc:
+        db.rollback()
         raise _http_from_auth_error(exc)
     except EmailDeliveryError as exc:
-        # The code row exists but the email did not go out. Returning
-        # 502 tells the caller "try again" — the frontend will offer a
-        # "resend" button, which will issue a fresh code (invalidating
-        # the orphan).
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail={
@@ -196,6 +202,9 @@ def issue_code_route(
                 "message": str(exc),
             },
         )
+    except Exception:
+        db.rollback()
+        raise
 
     return IssueCodeResponse(
         member_id=result.member_id,
@@ -222,14 +231,18 @@ def revoke_all_route(
     db: Session = Depends(get_db),
 ) -> RevokeAllResponse:
     try:
-        with db.begin():
-            revoked = auth_service.revoke_all_sessions(
-                db,
-                caller_member_id=caller.id,
-                target_member_id=body.member_id,
-            )
+        revoked = auth_service.revoke_all_sessions(
+            db,
+            caller_member_id=caller.id,
+            target_member_id=body.member_id,
+        )
+        db.commit()
     except auth_service.AuthError as exc:
+        db.rollback()
         raise _http_from_auth_error(exc)
+    except Exception:
+        db.rollback()
+        raise
 
     return RevokeAllResponse(
         revoked_member_id=body.member_id,

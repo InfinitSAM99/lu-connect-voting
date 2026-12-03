@@ -218,13 +218,19 @@ def _verify_otp_for_member(
     recent unconsumed row.
     """
     now = datetime.now(timezone.utc)
+    # Order by expires_at DESC (not created_at): within a single
+    # transaction, several code rows can share the same server-default
+    # created_at (Postgres now() is transaction-start time), which
+    # makes created_at-based ordering non-deterministic. The most
+    # recently issued code always has the furthest expiry because the
+    # TTL for a given role is constant.
     row = session.execute(
         select(AdminInvitationCode)
         .where(
             AdminInvitationCode.member_id == member.id,
             AdminInvitationCode.consumed_at.is_(None),
         )
-        .order_by(AdminInvitationCode.created_at.desc())
+        .order_by(AdminInvitationCode.expires_at.desc())
         .limit(1)
     ).scalar_one_or_none()
 

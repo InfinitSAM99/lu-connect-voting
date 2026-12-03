@@ -1,0 +1,24 @@
+# Local secrets — NEVER commit
+.env
+
+# RS256 JWT signing keys
+lu_infinit_jwt_private.pem
+lu_infinit_jwt_public.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+
+# Test / coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
