@@ -197,3 +197,19 @@ class StudentActivateResponse(BaseModel):
     token_type: Literal["Bearer"] = "Bearer"
     expires_in: int
     member: MemberPublic
+
+
+class StudentLoginRequest(BaseModel):
+    """Request body for POST /auth/student/login (ask for a new magic link)."""
+    email: EmailStr = Field(..., description="The student's registered email.")
+    university_slug: str = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="Slug of the student's university.",
+    )
+
+
+class StudentLoginResponse(BaseModel):
+    """Always the same message, so the endpoint cannot be used to find accounts."""
+    message: str

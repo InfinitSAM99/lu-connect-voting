@@ -62,7 +62,10 @@ def _expire_prior_tokens(
             StudentAuthToken.consumed_at.is_(None),
             StudentAuthToken.expires_at > now,
         )
-        .values(expires_at=now)
+        # created_at + 1 microsecond always satisfies
+        # ck_student_token_expiry and is always in the past, even
+        # with clock skew between the app and the database.
+        .values(expires_at=StudentAuthToken.created_at + timedelta(microseconds=1))
     )
 
 

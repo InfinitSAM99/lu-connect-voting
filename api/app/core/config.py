@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     LU_RESEND_FROM_EMAIL: str = "onboarding@resend.dev"
     LU_RESEND_FROM_NAME: str = "LU-Connect Voting"
 
+    # Student magic links. If set, emails contain "<base>?token=<token>".
+    # If empty (no frontend yet), the email shows the raw token instead.
+    LU_STUDENT_LINK_BASE_URL: str = ""
+
     # Test database (separate Neon project; never the production URL).
     # Optional at import time so local dev doesn't require it, but
     # pytest will fail if it's missing.

@@ -171,3 +171,91 @@ def send_admin_one_time_code(
         is_founding_admin,
     )
     return EmailResult(delivered=True, mode="resend")
+
+
+def send_student_magic_link(
+    *,
+    to_email: str,
+    token: str,
+    purpose: Literal["activation", "login"],
+) -> EmailResult:
+    """
+    Email a student a magic-link token (account activation or login).
+
+    If LU_STUDENT_LINK_BASE_URL is set the email contains a link to it
+    with ?token=...; otherwise the raw token is shown. Dev mode (no
+    Resend key) logs the token instead of sending, like the admin code.
+    """
+    if purpose == "activation":
+        subject = "Activate your LU-Connect Voting account"
+        intro = (
+            "Your university has registered you on LU-Connect Voting. "
+            "Use the details below to activate your account."
+        )
+        expiry_note = "This link expires in 7 days and can be used once."
+    else:
+        subject = "Your LU-Connect Voting login link"
+        intro = "Use the details below to sign in to LU-Connect Voting."
+        expiry_note = "This link expires in 30 minutes and can be used once."
+
+    base = settings.LU_STUDENT_LINK_BASE_URL.strip()
+    if base:
+        sep = "&" if "?" in base else "?"
+        action = f"{base}{sep}token={token}"
+        text_action = f"Open this link: {action}"
+        html_action = f"<p><a href='{action}'>Open LU-Connect Voting</a></p>"
+    else:
+        text_action = f"Your one-time token is: {token}"
+        html_action = (
+            f"<p style='font-family:monospace;background:#f4f4f4;"
+            f"padding:12px;display:inline-block;border-radius:6px'>{token}</p>"
+        )
+
+    text_body = (
+        f"{intro}\n\n{text_action}\n\n{expiry_note}\n\n"
+        f"If you did not expect this email, you can safely ignore it.\n\n"
+        f"\u2014 LU-Connect Voting\n"
+    )
+    html_body = (
+        f"<p>{intro}</p>{html_action}<p>{expiry_note}</p>"
+        f"<p style='color:#888;font-size:12px'>"
+        f"If you did not expect this email, you can safely ignore it.</p>"
+        f"<p style='color:#888;font-size:12px'>\u2014 LU-Connect Voting</p>"
+    )
+
+    if not _resend_configured():
+        logger.warning(
+            "RESEND DISABLED (dev mode). Would have sent %s email to %s.\n"
+            "  Subject: %s\n"
+            "  Token:   %s",
+            purpose,
+            to_email,
+            subject,
+            token,
+        )
+        return EmailResult(delivered=True, mode="dev_log")
+
+    resend.api_key = settings.LU_RESEND_API_KEY
+    params = {
+        "from": f"{settings.LU_RESEND_FROM_NAME} <{settings.LU_RESEND_FROM_EMAIL}>",
+        "to": [to_email],
+        "subject": subject,
+        "text": text_body,
+        "html": html_body,
+    }
+
+    try:
+        result = resend.Emails.send(params)
+    except Exception as exc:
+        logger.error(
+            "Resend delivery failed for %s: %s", to_email, type(exc).__name__
+        )
+        raise EmailDeliveryError(
+            "Email could not be delivered. Please try again later."
+        ) from exc
+
+    email_id = result.get("id") if isinstance(result, dict) else getattr(result, "id", None)
+    logger.info(
+        "Sent student %s link to %s (resend id=%s)", purpose, to_email, email_id
+    )
+    return EmailResult(delivered=True, mode="resend")

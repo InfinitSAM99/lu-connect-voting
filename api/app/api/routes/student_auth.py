@@ -1,10 +1,8 @@
 """
 Student authentication endpoints.
 
-Currently exposes only:
+Exposes:
   POST /auth/student/activate  — consume a magic link token
-
-Later:
   POST /auth/student/login     — request a new magic link
 """
 from __future__ import annotations
@@ -15,12 +13,25 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.database import get_db
+from datetime import timedelta
+
+from sqlalchemy import func, select
+
+from app.models.election import University
+from app.models.membership import UniversityMember
+from app.models.student_auth import StudentAuthToken
 from app.schemas.auth import (
     MemberPublic,
     StudentActivateRequest,
     StudentActivateResponse,
+    StudentLoginRequest,
+    StudentLoginResponse,
 )
 from app.services import student_auth_service
+from app.services.email_service import (
+    EmailDeliveryError,
+    send_student_magic_link,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,3 +85,78 @@ def student_activate_route(
         expires_in=result.expires_in,
         member=MemberPublic.model_validate(result.member),
     )
+
+
+# ======================================================================
+# POST /auth/student/login — request a new magic link
+# ======================================================================
+
+LOGIN_COOLDOWN_SECONDS = 60
+
+_LOGIN_MESSAGE = (
+    "If that account exists, a login link has been sent to its email."
+)
+
+
+@router.post(
+    "/login",
+    response_model=StudentLoginResponse,
+    summary="Request a new login link",
+    description=(
+        "Always returns the same 200 response, whether or not the student "
+        "exists, so the endpoint cannot be used to discover accounts. A link "
+        "is only emailed to an ACTIVE student, at most once per "
+        f"{LOGIN_COOLDOWN_SECONDS} seconds. The student then submits the "
+        "token to /auth/student/activate, which also accepts login tokens."
+    ),
+)
+def student_login_route(
+    body: StudentLoginRequest,
+    db: Session = Depends(get_db),
+) -> StudentLoginResponse:
+    email = str(body.email).lower()
+    slug = body.university_slug.strip()
+
+    try:
+        member = db.execute(
+            select(UniversityMember)
+            .join(University, University.id == UniversityMember.university_id)
+            .where(
+                University.slug == slug,
+                UniversityMember.email == email,
+                UniversityMember.role == "student",
+                UniversityMember.status == "active",
+            )
+        ).scalars().first()
+
+        if member is not None:
+            recent = db.execute(
+                select(func.count())
+                .select_from(StudentAuthToken)
+                .where(
+                    StudentAuthToken.member_id == member.id,
+                    StudentAuthToken.purpose == "login",
+                    StudentAuthToken.created_at
+                    > func.now() - timedelta(seconds=LOGIN_COOLDOWN_SECONDS),
+                )
+            ).scalar_one()
+
+            if recent == 0:
+                token = student_auth_service.issue_login_token(
+                    db, member_id=member.id
+                )
+                send_student_magic_link(
+                    to_email=member.email, token=token, purpose="login"
+                )
+                db.commit()
+            else:
+                logger.info("Login link cooldown active for member=%s", member.id)
+    except EmailDeliveryError:
+        db.rollback()
+        logger.error("Student login email failed; token discarded")
+    except Exception:
+        db.rollback()
+        logger.exception("Student login request failed unexpectedly")
+
+    # Same response on every path, so account existence is not revealed.
+    return StudentLoginResponse(message=_LOGIN_MESSAGE)
