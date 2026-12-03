@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from app.api.routes.auth import router as auth_router
 from app.core.config import settings
 
 app = FastAPI(
@@ -8,7 +9,15 @@ app = FastAPI(
     version=settings.APP_VERSION,
 )
 
+# ----------------------------------------------------------------------
+# Routers
+# ----------------------------------------------------------------------
+app.include_router(auth_router)
 
+
+# ----------------------------------------------------------------------
+# Health / status
+# ----------------------------------------------------------------------
 @app.get("/")
 async def root():
     return {
