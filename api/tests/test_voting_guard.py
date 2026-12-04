@@ -14,7 +14,7 @@ from app.models import Candidate, Election, ElectionPosition
 def _setup(db_session, make_founding_admin, candidate_status="approved"):
     uni, admin = make_founding_admin()
     now = datetime.now(timezone.utc)
-    e = Election(id=uuid.uuid4(), university_id=uni, name="E", status="scheduled",
+    e = Election(id=uuid.uuid4(), university_id=uni, name="E", status="draft",
                  starts_at=now, ends_at=now + timedelta(days=1))
     db_session.add(e)
     db_session.flush()
@@ -23,6 +23,10 @@ def _setup(db_session, make_founding_admin, candidate_status="approved"):
     db_session.flush()
     db_session.add(Candidate(position_id=p.id, candidate_number=1, full_name="C",
                              status=candidate_status))
+    db_session.commit()
+    # Seed while editable, then freeze (content locks from 'scheduled').
+    db_session.execute(text("UPDATE elections SET status = 'scheduled' "
+                            "WHERE id = :e"), {"e": e.id})
     db_session.commit()
     token = security.sign_access_token(member_id=str(admin), university_id=str(uni),
                                        role="admin", is_founding_admin=True)
