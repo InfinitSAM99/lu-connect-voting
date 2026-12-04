@@ -4,17 +4,48 @@ Student management endpoints.
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.api.database import get_db
 from app.api.deps import CurrentMember, require_admin
 from app.schemas.student import ActivationTokenPreview, ImportResponse
+from app.services.email_service import (
+    EmailDeliveryError,
+    send_student_magic_link,
+)
 from app.services.student_import_service import process_student_csv
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/students", tags=["students"])
+
+
+def _send_activation_emails(items: list[tuple]) -> None:
+    """
+    Background task: email each new student their activation token.
+    Runs after the import has committed. One failure never stops the
+    rest; failures are logged (member id only, never the token).
+    """
+    for member_id, email, token in items:
+        try:
+            send_student_magic_link(
+                to_email=email, token=token, purpose="activation"
+            )
+        except EmailDeliveryError:
+            logger.error("Activation email failed for member=%s", member_id)
+        except Exception:
+            logger.exception(
+                "Unexpected error emailing activation to member=%s", member_id
+            )
 
 
 @router.post(
@@ -30,6 +61,7 @@ router = APIRouter(prefix="/students", tags=["students"])
 )
 def import_students_route(
     file: Annotated[UploadFile, File(description="The CSV file to upload.")],
+    background_tasks: BackgroundTasks,
     caller: CurrentMember = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ImportResponse:
@@ -65,12 +97,16 @@ def import_students_route(
             detail={"error": "import_failed", "message": "Internal server error during import."},
         )
 
-    # 3. Return summary
+    # 3. Email activation links now that the import is committed
+    background_tasks.add_task(_send_activation_emails, list(result.issued_tokens))
+
+    # 4. Return summary
     return ImportResponse(
         batch_id=result.batch_id,
         total_rows=result.total,
         success_count=result.success,
         error_count=result.error_count,
+        emails_queued=len(result.issued_tokens),
         errors=result.errors,
         activation_tokens=[
             ActivationTokenPreview(member_id=mid, email=em, token=tok)

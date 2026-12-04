@@ -27,6 +27,7 @@ class ImportResponse(BaseModel):
     total_rows: int
     success_count: int
     error_count: int
+    emails_queued: int = 0  # activation emails queued after commit
     errors: list[ImportErrorDetail] = Field(default_factory=list)
     # Dev-mode only: when Resend API key is absent, this contains activation
     # tokens so the admin can test the activation flow without email.

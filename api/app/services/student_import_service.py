@@ -54,6 +54,9 @@ class StudentImportResult:
         self.success = success
         self.errors = errors
         self.activation_tokens: list[tuple[uuid.UUID, str, str]] = []  # (member_id, email, token)
+        # Every token issued by this import, in dev AND production.
+        # The route emails these after commit. Never put in a response.
+        self.issued_tokens: list[tuple[uuid.UUID, str, str]] = []
 
     @property
     def error_count(self) -> int:
@@ -206,6 +209,7 @@ def process_student_csv(
             token = student_auth_service.issue_activation_token(
                 session, member_id=member.id
             )
+            result.issued_tokens.append((member.id, member.email, token))
             if dev_mode:
                 result.activation_tokens.append((member.id, member.email, token))
         except student_auth_service.StudentAuthError as e:
