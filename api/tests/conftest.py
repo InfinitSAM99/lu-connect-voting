@@ -69,7 +69,7 @@ def _assert_test_db_is_safe() -> None:
 @pytest.fixture(scope="session")
 def test_engine() -> Iterator[Engine]:
     _assert_test_db_is_safe()
-    engine = create_engine(settings.TEST_DATABASE_URL)
+    engine = create_engine(settings.TEST_DATABASE_URL, pool_pre_ping=True)
     try:
         yield engine
     finally:

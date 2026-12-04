@@ -49,6 +49,11 @@ def _http_from_election_error(exc: election_service.ElectionError) -> HTTPExcept
             status_code=status.HTTP_409_CONFLICT,
             detail={"error": "election_locked", "message": str(exc)},
         )
+    if isinstance(exc, election_service.ElectionNotReady):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "election_not_ready", "message": str(exc)},
+        )
     if isinstance(exc, election_service.InvalidElectionDates):
         return HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -194,3 +199,57 @@ def update_status_route(
         raise HTTPException(500, detail={"error": "internal_error", "message": "Unexpected error."})
 
     return ElectionPublic.model_validate(election)
+
+
+# ----------------------------------------------------------------------
+# Election key (public half only)
+# ----------------------------------------------------------------------
+from pydantic import BaseModel
+
+from app.services import election_key_service
+
+
+class KeyUploadRequest(BaseModel):
+    public_key: str
+
+
+class KeyVerifyRequest(BaseModel):
+    answer: str
+
+
+def _key_action(db: Session, caller: CurrentMember, action):
+    if not caller.is_founding_admin:
+        raise HTTPException(403, detail={"error": "forbidden", "message": "Founding admin only."})
+    try:
+        result = action()
+        db.commit()
+        return result
+    except election_service.ElectionError as exc:
+        db.rollback()
+        raise _http_from_election_error(exc)
+
+
+@router.put("/{election_id}/key")
+def upload_key_route(election_id: uuid.UUID, body: KeyUploadRequest,
+                     caller: CurrentMember = Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    return _key_action(db, caller, lambda: election_key_service.upload_key(
+        db, election_id=election_id, university_id=caller.university_id,
+        public_key=body.public_key))
+
+
+@router.post("/{election_id}/key/challenge")
+def key_challenge_route(election_id: uuid.UUID,
+                        caller: CurrentMember = Depends(require_admin),
+                        db: Session = Depends(get_db)):
+    return _key_action(db, caller, lambda: election_key_service.new_challenge(
+        db, election_id=election_id, university_id=caller.university_id))
+
+
+@router.post("/{election_id}/key/verify")
+def key_verify_route(election_id: uuid.UUID, body: KeyVerifyRequest,
+                     caller: CurrentMember = Depends(require_admin),
+                     db: Session = Depends(get_db)):
+    return _key_action(db, caller, lambda: election_key_service.verify_challenge(
+        db, election_id=election_id, university_id=caller.university_id,
+        answer=body.answer))

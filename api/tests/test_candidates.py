@@ -59,6 +59,8 @@ def _make_election_and_position(client, db_session, admin_id, name="Test Electio
     if status != "draft":
         chain = ["nominations", "scheduled", "voting"]
         for s in chain[: chain.index(status) + 1]:
+            if s == "voting":
+                _make_voting_ready(db_session, election_id)
             r = client.patch(
                 f"/elections/{election_id}/status",
                 json={"status": s},
@@ -247,6 +249,8 @@ class TestCandidateStatusTransitions:
 
         # Advance election to voting (locks candidates)
         for s in ("scheduled", "voting"):
+            if s == "voting":
+                _make_voting_ready(db_session, election_id)
             r = client.patch(
                 f"/elections/{election_id}/status", json={"status": s}, headers=headers
             )
@@ -348,3 +352,27 @@ class TestCandidateTenantIsolation:
         )
         assert r.status_code == 400
         assert r.json()["detail"]["error"] == "candidate_error"
+
+
+def _make_voting_ready(db_session, election_id):
+    """Give an election a tested key and an approved candidate per position."""
+    import uuid
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from app.models import Candidate, ElectionKey, ElectionPosition
+
+    eid = uuid.UUID(str(election_id))
+    db_session.add(ElectionKey(election_id=eid, public_key="k", fingerprint="f",
+                               tested_at=datetime.now(timezone.utc)))
+    positions = db_session.execute(
+        select(ElectionPosition).where(ElectionPosition.election_id == eid)
+    ).scalars().all()
+    if not positions:
+        positions = [ElectionPosition(id=uuid.uuid4(), election_id=eid,
+                                      title="Ready", display_order=1)]
+        db_session.add_all(positions)
+        db_session.flush()
+    for p in positions:
+        db_session.add(Candidate(position_id=p.id, candidate_number=999,
+                                 full_name="Ready", status="approved"))
+    db_session.commit()

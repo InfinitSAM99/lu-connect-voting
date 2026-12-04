@@ -13,10 +13,11 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.election import Election, ElectionPosition
+from app.models.election import Candidate, Election, ElectionPosition
+from app.models.voting import ElectionKey
 from app.schemas.election import ElectionCreateRequest, PositionCreateRequest
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,10 @@ class ElectionLocked(ElectionError):
 
 class InvalidElectionDates(ElectionError):
     """The provided dates are invalid."""
+
+
+class ElectionNotReady(ElectionError):
+    """Voting cannot open yet."""
 
 
 # The state machine
@@ -95,6 +100,28 @@ def create_election(
     return election
 
 
+def _require_ready_for_voting(session: Session, election: Election) -> None:
+    now = session.execute(select(func.now())).scalar_one()
+    if election.ends_at <= now:
+        raise ElectionNotReady("ends_at has already passed.")
+    key = session.get(ElectionKey, election.id)
+    if key is None or key.tested_at is None:
+        raise ElectionNotReady("A tested election key is required.")
+    positions = session.execute(
+        select(ElectionPosition).where(ElectionPosition.election_id == election.id)
+    ).scalars().all()
+    if not positions:
+        raise ElectionNotReady("The election has no positions.")
+    covered = set(session.execute(
+        select(Candidate.position_id)
+        .join(ElectionPosition, Candidate.position_id == ElectionPosition.id)
+        .where(ElectionPosition.election_id == election.id, Candidate.status == "approved")
+    ).scalars())
+    missing = [p.title for p in positions if p.id not in covered]
+    if missing:
+        raise ElectionNotReady(f"No approved candidate for: {', '.join(missing)}")
+
+
 def update_election_status(
     session: Session,
     *,
@@ -121,6 +148,9 @@ def update_election_status(
         raise InvalidElectionDates(
             "Cannot schedule or open voting without starts_at and ends_at."
         )
+
+    if new_status == "voting":
+        _require_ready_for_voting(session, election)
 
     election.status = new_status
     session.flush()
