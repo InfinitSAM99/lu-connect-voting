@@ -26,6 +26,7 @@ DATABASE_URL. Migrations run once per session against the test DB.
 
 from __future__ import annotations
 
+import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -213,6 +214,8 @@ def client(test_engine):
 
     def _override_get_db():
         s = factory()
+        if os.getenv("LU_TEST_AS_APP_ROLE", "").lower() == "true":
+            s.info["as_app"] = True
         try:
             yield s
         finally:

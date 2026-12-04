@@ -1,5 +1,5 @@
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 
@@ -26,3 +26,33 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+# --- Tenant context for row-level security (M1c) ---
+import os
+
+from sqlalchemy import event, text
+
+
+def set_tenant(session, university_id) -> None:
+    """Remember the tenant for this session and apply it now if a
+    transaction is already open. Later transactions get it from the
+    after_begin hook below."""
+    uid = str(university_id)
+    session.info["university_id"] = uid
+    if session.in_transaction():
+        session.execute(
+            text("SELECT set_config('app.university_id', :u, true)"), {"u": uid}
+        )
+
+
+@event.listens_for(Session, "after_begin")
+def _apply_tenant(session, transaction, connection):
+    # Transaction-local only (safe with Neon's transaction pooler).
+    if session.info.get("as_app"):
+        connection.execute(text("SET LOCAL ROLE lu_app"))
+    uid = session.info.get("university_id")
+    if uid:
+        connection.execute(
+            text("SELECT set_config('app.university_id', :u, true)"), {"u": uid}
+        )
