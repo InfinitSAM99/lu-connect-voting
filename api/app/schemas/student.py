@@ -56,3 +56,12 @@ class ApiKeyPublic(BaseModel):
     name: str
     created_at: datetime
     revoked_at: datetime | None
+
+
+class ResendActivationResponse(BaseModel):
+    member_id: UUID
+    email: str
+    delivery_mode: Literal["resend", "dev_log"] = Field(
+        ...,
+        description="'resend' = real email sent; 'dev_log' = no Resend key, logged only.",
+    )

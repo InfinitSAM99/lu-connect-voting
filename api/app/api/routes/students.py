@@ -3,6 +3,7 @@ Student management endpoints.
 """
 import logging
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -17,11 +18,17 @@ from sqlalchemy.orm import Session
 
 from app.api.database import get_db
 from app.api.deps import CurrentMember, require_admin
-from app.schemas.student import ActivationTokenPreview, ImportResponse
+from app.models.membership import UniversityMember
+from app.schemas.student import (
+    ActivationTokenPreview,
+    ImportResponse,
+    ResendActivationResponse,
+)
 from app.services.email_service import (
     EmailDeliveryError,
     send_student_magic_link,
 )
+from app.services import student_auth_service
 from app.services.student_import_service import process_student_csv
 
 logger = logging.getLogger(__name__)
@@ -112,4 +119,81 @@ def import_students_route(
             ActivationTokenPreview(member_id=mid, email=em, token=tok)
             for mid, em, tok in result.activation_tokens
         ],
+    )
+
+
+@router.post(
+    "/{member_id}/resend-activation",
+    response_model=ResendActivationResponse,
+    summary="Resend a pending student's activation email",
+    description=(
+        "Admin-only. Issues a fresh activation token (the previous one stops "
+        "working) and emails it. Only PENDING students of the caller's own "
+        "university. Returns 502 if the email could not be delivered; retry."
+    ),
+)
+def resend_activation_route(
+    member_id: UUID,
+    caller: CurrentMember = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ResendActivationResponse:
+    member = db.get(UniversityMember, member_id)
+    if (
+        member is None
+        or member.university_id != caller.university_id
+        or member.role != "student"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "not_found", "message": "Student not found."},
+        )
+    if member.status != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error": "not_pending",
+                "message": (
+                    "Only pending students can be sent an activation link; "
+                    f"this student is {member.status}."
+                ),
+            },
+        )
+
+    student_id = member.id
+    email = member.email
+    try:
+        token = student_auth_service.issue_activation_token(db, member_id=student_id)
+        db.commit()
+    except student_auth_service.StudentAuthError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": "not_pending", "message": str(exc)},
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Resend activation failed unexpectedly")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "internal_error", "message": "Unexpected error."},
+        )
+
+    # The token is committed; now email it. A failed send leaves an unused
+    # token that the next resend replaces.
+    try:
+        result = send_student_magic_link(
+            to_email=email, token=token, purpose="activation"
+        )
+    except EmailDeliveryError:
+        logger.error("Resend activation email failed for member=%s", student_id)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={
+                "error": "email_failed",
+                "message": "The email could not be delivered. Please retry.",
+            },
+        )
+
+    return ResendActivationResponse(
+        member_id=student_id, email=email, delivery_mode=result.mode
     )
