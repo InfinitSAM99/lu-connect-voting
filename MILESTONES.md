@@ -351,6 +351,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 24. **Observer fingerprint trusts the server** until trustees (and observers who record it at close) sign or store it.
 25. **`ballot_crypto.py` has had no independent review.** Non-negotiable before real elections.
 26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
+27. **Voter-ballot link (confirmed 2026-12-04, test DB):** voter_participation and ballots share xmin, so database access links each student to their ballot. Needs security review before any real election.
 
 (Items 7, 8, 10, 11, 12, 15 and 19 were closed earlier; numbers are kept so references stay valid.)
 
