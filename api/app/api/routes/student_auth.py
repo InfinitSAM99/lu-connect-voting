@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.api.database import get_db
@@ -31,6 +31,7 @@ from app.services import student_auth_service
 from app.services.rate_limit_service import rate_limit
 from app.services.email_service import (
     EmailDeliveryError,
+    send_new_login_notice,
     send_student_magic_link,
 )
 
@@ -53,6 +54,7 @@ router = APIRouter(prefix="/auth/student", tags=["student-auth"])
 )
 def student_activate_route(
     body: StudentActivateRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> StudentActivateResponse:
     try:
@@ -79,6 +81,10 @@ def student_activate_route(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"error": "internal_error", "message": "Unexpected error."},
         )
+
+    if result.replaced_session:
+        background_tasks.add_task(
+            send_new_login_notice, to_email=result.member.email)
 
     return StudentActivateResponse(
         access_token=result.access_token,

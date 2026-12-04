@@ -40,3 +40,16 @@ def test_token_without_session_is_rejected(client, db_session, make_university):
         member_id=str(s.id), university_id=str(s.university_id),
         role="student", is_founding_admin=False)
     assert _me(client, access) == 401
+
+
+def test_notice_only_when_a_session_is_replaced(
+        client, db_session, make_university, login_notice):
+    from sqlalchemy import delete
+    from app.models.membership import AdminSession
+    student = _student(db_session, make_university())
+    db_session.execute(delete(AdminSession))
+    db_session.commit()
+    _login(client, db_session, student)
+    login_notice.assert_not_called()
+    _login(client, db_session, student)
+    login_notice.assert_called_once_with(to_email=student.email)

@@ -259,3 +259,26 @@ def send_student_magic_link(
         "Sent student %s link to %s (resend id=%s)", purpose, to_email, email_id
     )
     return EmailResult(delivered=True, mode="resend")
+
+
+def send_new_login_notice(*, to_email: str) -> None:
+    """Warn a student of a new login. Never raises: login must not fail."""
+    subject = "New login to your LU-Connect Voting account"
+    body = (
+        "Your account was just signed in again, and the earlier session "
+        "was signed out.\n\nIf this was not you, secure your email account "
+        "and contact your university election office."
+    )
+    if not _resend_configured():
+        logger.warning("RESEND DISABLED (dev mode). New login notice not sent.")
+        return
+    try:
+        resend.api_key = settings.LU_RESEND_API_KEY
+        resend.Emails.send({
+            "from": f"{settings.LU_RESEND_FROM_NAME} <{settings.LU_RESEND_FROM_EMAIL}>",
+            "to": [to_email],
+            "subject": subject,
+            "text": body,
+        })
+    except Exception as exc:
+        logger.error("New login notice failed: %s", type(exc).__name__)

@@ -47,6 +47,7 @@ class ConsumedStudentToken:
     refresh_token: str
     expires_in: int
     member: UniversityMember
+    replaced_session: bool = False
 
 
 TOKEN_PREFIX = "lu_activate_"
@@ -200,9 +201,11 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
         .where(UniversityMember.id == member.id)
         .with_for_update(key_share=True)
     )
-    session.execute(
-        delete(AdminSession).where(AdminSession.member_id == member.id)
-    )
+    removed = session.execute(
+        delete(AdminSession)
+        .where(AdminSession.member_id == member.id)
+        .returning(AdminSession.expires_at)
+    ).scalars().all()
     session_id = uuid.uuid4()
 
     access_token = security.sign_access_token(
@@ -231,4 +234,5 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
         refresh_token=prefixed,
         expires_in=settings.LU_JWT_ACCESS_TTL_MINUTES * 60,
         member=member,
+        replaced_session=any(expiry > now for expiry in removed),
     )

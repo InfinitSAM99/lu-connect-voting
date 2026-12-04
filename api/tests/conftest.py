@@ -234,3 +234,12 @@ def id_hash_secret(monkeypatch):
 @pytest.fixture(autouse=True)
 def _rate_limit_off_by_default(monkeypatch):
     monkeypatch.setenv("LU_RATE_LIMIT_ENABLED", "false")
+
+
+@pytest.fixture(autouse=True)
+def login_notice(monkeypatch):
+    """Never send real login notices from tests."""
+    from unittest.mock import MagicMock
+    mock = MagicMock()
+    monkeypatch.setattr("app.api.routes.student_auth.send_new_login_notice", mock)
+    return mock
