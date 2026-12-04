@@ -38,7 +38,8 @@ def _add_tested_key(client, url, headers):
     public = base64.b64encode(private.public_key().public_bytes_raw()).decode()
     assert client.put(url + "/key", json={"public_key": public}, headers=headers).status_code == 200
     sealed = client.post(url + "/key/challenge", headers=headers).json()["challenge"]
-    answer = ballot_crypto.open_sealed(private, base64.b64decode(sealed)).decode()
+    answer = ballot_crypto.open_sealed(private, base64.b64decode(sealed),
+        ballot_crypto.context("challenge", url.rsplit("/", 1)[1])).decode()
     r = client.post(url + "/key/verify", json={"answer": answer}, headers=headers)
     assert r.json()["tested"] is True
 

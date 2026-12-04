@@ -12,20 +12,24 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 def _aes(shared: bytes, eph: bytes, recipient: bytes) -> AESGCM:
     kdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
-               info=b"lu-vote-v1" + eph + recipient)
+               info=b"lu-vote-v2" + eph + recipient)
     return AESGCM(kdf.derive(shared))
 
 
-def seal(public_key: bytes, plaintext: bytes) -> bytes:
+def context(kind: str, election_id) -> bytes:
+    return f"{kind}:{election_id}".encode()
+
+
+def seal(public_key: bytes, plaintext: bytes, aad: bytes) -> bytes:
     eph_key = X25519PrivateKey.generate()
     eph = eph_key.public_key().public_bytes_raw()
     shared = eph_key.exchange(X25519PublicKey.from_public_bytes(public_key))
     nonce = os.urandom(12)
-    return eph + nonce + _aes(shared, eph, public_key).encrypt(nonce, plaintext, None)
+    return eph + nonce + _aes(shared, eph, public_key).encrypt(nonce, plaintext, aad)
 
 
-def open_sealed(private_key: X25519PrivateKey, blob: bytes) -> bytes:
+def open_sealed(private_key: X25519PrivateKey, blob: bytes, aad: bytes) -> bytes:
     eph, nonce, data = blob[:32], blob[32:44], blob[44:]
     shared = private_key.exchange(X25519PublicKey.from_public_bytes(eph))
     recipient = private_key.public_key().public_bytes_raw()
-    return _aes(shared, eph, recipient).decrypt(nonce, data, None)
+    return _aes(shared, eph, recipient).decrypt(nonce, data, aad)

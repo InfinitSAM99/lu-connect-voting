@@ -55,7 +55,8 @@ def new_challenge(session, *, election_id, university_id):
     key = _existing(session, election_id, university_id)
     message = secrets.token_hex(16)
     key.test_hash = hashlib.sha256(message.encode()).hexdigest()
-    sealed = ballot_crypto.seal(base64.b64decode(key.public_key), message.encode())
+    sealed = ballot_crypto.seal(base64.b64decode(key.public_key), message.encode(),
+                                ballot_crypto.context("challenge", election_id))
     session.flush()
     return {"challenge": base64.b64encode(sealed).decode()}
 

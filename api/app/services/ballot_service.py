@@ -139,7 +139,8 @@ def cast_vote(
         Ballot(
             election_id=election_id,
             ciphertext=ballot_crypto.seal(
-                base64.b64decode(key.public_key), plaintext
+                base64.b64decode(key.public_key), plaintext,
+                ballot_crypto.context("ballot", election_id),
             ),
             receipt_hash=hashlib.sha256(receipt.encode()).hexdigest(),
         )

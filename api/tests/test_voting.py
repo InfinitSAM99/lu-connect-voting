@@ -94,7 +94,8 @@ def test_happy_path_and_decryption(client, db_session, make_university):
     assert _count(db_session, "ballots") == 1
     assert _count(db_session, "voter_participation") == 1
     blob = db_session.execute(text("SELECT ciphertext FROM ballots")).scalar_one()
-    plain = ballot_crypto.open_sealed(priv, bytes(blob))
+    plain = ballot_crypto.open_sealed(
+        priv, bytes(blob), ballot_crypto.context("ballot", ids["e"]))
     n = int.from_bytes(plain[:4], "big")
     assert len(plain) % 1024 == 0
     assert json.loads(plain[4:4 + n]) == {
