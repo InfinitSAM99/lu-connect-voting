@@ -49,6 +49,16 @@ class ConsumedStudentToken:
     member: UniversityMember
 
 
+TOKEN_PREFIX = "lu_activate_"
+
+
+def _new_token() -> tuple[uuid.UUID, str, str]:
+    """Return (row id, plaintext, hash). The plaintext carries the row id."""
+    token_id = uuid.uuid4()
+    plaintext = f"{TOKEN_PREFIX}{token_id.hex}.{security.generate_secure_token(32)}"
+    return token_id, plaintext, security.hash_secret(plaintext)
+
+
 def _expire_prior_tokens(
     session: Session, *, member_id: uuid.UUID, purpose: str
 ) -> None:
@@ -84,9 +94,9 @@ def issue_activation_token(session: Session, *, member_id: uuid.UUID) -> str:
 
     _expire_prior_tokens(session, member_id=member.id, purpose="activation")
 
-    plaintext, hashed = security.generate_activation_token()
+    token_id, plaintext, hashed = _new_token()
     session.add(StudentAuthToken(
-        id=uuid.uuid4(),
+        id=token_id,
         member_id=member.id,
         token_hash=hashed,
         purpose="activation",
@@ -114,12 +124,12 @@ def issue_login_token(session: Session, *, member_id: uuid.UUID) -> str:
     _expire_prior_tokens(session, member_id=member.id, purpose="login")
 
     # Login tokens use the same generator (secure, url-safe).
-    plaintext, hashed = security.generate_activation_token()
+    token_id, plaintext, hashed = _new_token()
     # Prefix is 'lu_activate_' in the generator, but for login we can
     # leave it — the prefix is cosmetic. Or we can strip it. Keep it
     # for consistency of URL-safe format.
     session.add(StudentAuthToken(
-        id=uuid.uuid4(),
+        id=token_id,
         member_id=member.id,
         token_hash=hashed,
         purpose="login",
@@ -143,34 +153,26 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
     if not token:
         raise InvalidStudentToken("Empty token.")
 
-    # Find candidate tokens (unconsumed) and hash-verify each.
-    # We can't do a WHERE hash= on Argon2 (salted), so iterate.
+    # The token names its own row, so only one Argon2 check is needed.
+    head = token.removeprefix(TOKEN_PREFIX).partition(".")[0]
+    try:
+        token_id = uuid.UUID(hex=head)
+    except ValueError:
+        raise InvalidStudentToken("Invalid or expired token.")
+
+    # Lock the row so two simultaneous requests cannot both succeed.
     now = datetime.now(timezone.utc)
-    candidates = session.execute(
-        select(StudentAuthToken).where(
+    matched = session.execute(
+        select(StudentAuthToken)
+        .where(
+            StudentAuthToken.id == token_id,
             StudentAuthToken.consumed_at.is_(None),
             StudentAuthToken.expires_at > now,
         )
-    ).scalars().all()
-
-    matched = None
-    for row in candidates:
-        if security.verify_secret(token, row.token_hash):
-            matched = row
-            break
-
-    if matched is None:
-        raise InvalidStudentToken("Invalid or expired token.")
-
-    # Lock the matched row and re-check it, so two simultaneous requests
-    # with the same token cannot both succeed.
-    matched = session.execute(
-        select(StudentAuthToken)
-        .where(StudentAuthToken.id == matched.id)
         .with_for_update()
         .execution_options(populate_existing=True)
-    ).scalar_one()
-    if matched.consumed_at is not None:
+    ).scalar_one_or_none()
+    if matched is None or not security.verify_secret(token, matched.token_hash):
         raise InvalidStudentToken("Invalid or expired token.")
 
     member = session.get(UniversityMember, matched.member_id)

@@ -58,9 +58,10 @@ def _make_student(db_session, uni_id, status):
 
 
 def _add_login_token(db_session, member_id):
-    plaintext, hashed = security.generate_activation_token()
+    from app.services.student_auth_service import _new_token
+    token_id, plaintext, hashed = _new_token()
     db_session.add(StudentAuthToken(
-        id=uuid.uuid4(),
+        id=token_id,
         member_id=member_id,
         token_hash=hashed,
         purpose="login",
