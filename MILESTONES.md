@@ -470,35 +470,36 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 
 ---
 
-## RESUME HERE (session of 2026-12-04; overrides older sections above where they differ)
+## RESUME HERE (session of 2026-12-04, updated; overrides older sections)
 
 **Pushed**
-- 1bc06b6 student auth dependency committed
-- 1c4fcd7 limitation 16 fixed: HMAC ID hashes (needs LU_ID_HASH_SECRET)
-- 454a229 limitation 17 fixed: token carries row id (older links stop working)
-- 22fa4fb M6 step 1: election_keys, voter_participation, ballots
+- Rate limiting: Postgres-backed, 4 routes (admin consume-code 5/10min, refresh 30/min, student activate 10/min, student login 5/10min per IP). Migration d4a8b2c6e1f7.
+- Cast vote: POST /elections/{id}/vote (ballot_service.py, routes/voting.py). 16 tests.
+- DB freeze: triggers on election_positions and candidates, locked from 'scheduled' onward. Migration e5b9c3d7f2a8. 3 tests. Back to 'nominations' unlocks.
 
-**M6 step 2 (check `git log` to confirm it is committed)**
-- Key upload, test unlock, opening guard, date lock, ballot_crypto.py
-- Migration c2d9f6a1b8e3. Tests: 31 passed, 1 dropped DB connection (rerun it)
-- Added pool_pre_ping to the test engine
-
-**Tests:** 158 at step 1 (157 + 1 on rerun). Step 2 adds 3, expected 161; full run still needed.
+**Tests:** 158 + 3 step 2 + 3 rate limit + 16 voting + 3 content lock = about 183 expected. Full run still pending.
 
 **Approved voting design**
 - New key per election, 3 outside trustees, any 2 open; owner holds none
 - Offline key ceremony; trustees check key fingerprint before voting
 - Encrypted ballots, receipts, observer fingerprints, hard close at ends_at
 - Voting needs an approved candidate for every position; own university only
+- Ballot plaintext padded to a fixed size; optional positions may be skipped, required may not
 
 **Next**
-1. Rate limiting (admin code, refresh, student activate and login; 429)
-2. Cast encrypted vote endpoint (check status AND database time)
-3. Receipts, observer fingerprints, DB lock on positions and candidates
-4. Trustee ceremony and counting scripts (choose key-splitting tool with a security reviewer)
-5. Full test run
+1. Receipt check endpoint and observer fingerprints
+2. Trustee ceremony and counting scripts (key-splitting tool chosen with a security reviewer)
+3. Full test run
 
 **Before deploy**
-- Migrations b7c1e4a9d2f0 and c2d9f6a1b8e3 NOT applied to production
+- Migrations NOT applied to production: b7c1e4a9d2f0, c2d9f6a1b8e3, d4a8b2c6e1f7, e5b9c3d7f2a8 (apply together, in order)
 - Set LU_ID_HASH_SECRET on Render and back it up
-- Security review of encryption; admins can still close or archive during voting (decide)
+- uvicorn needs --proxy-headers on Render; LU_RATE_LIMIT_ENABLED unset or true
+- Security review of encryption (ballot_crypto.py)
+- Decide: admins can still close or archive during voting
+
+**Security review list**
+- Insertion order of voter_participation and ballots could correlate voters with ballots for someone with raw DB access (shuffled export, or separate transactions)
+- Per-IP login limit can lock out a whole campus behind shared Wi-Fi; key it on IP plus email or loosen it
+- Student login endpoint still leaks timing (limitation 18)
+- ID: the double-vote guard was fixed by switching to RETURNING; the exact cause of the earlier rowcount failure was not confirmed
