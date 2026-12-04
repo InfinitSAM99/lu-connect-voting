@@ -467,3 +467,38 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 - Never change requirements.txt without re-running tests.
 - Never paste connection strings with passwords into any chat, log, or document.
 
+
+---
+
+## RESUME HERE (session of 2026-12-04; overrides older sections above where they differ)
+
+**Pushed**
+- 1bc06b6 student auth dependency committed
+- 1c4fcd7 limitation 16 fixed: HMAC ID hashes (needs LU_ID_HASH_SECRET)
+- 454a229 limitation 17 fixed: token carries row id (older links stop working)
+- 22fa4fb M6 step 1: election_keys, voter_participation, ballots
+
+**M6 step 2 (check `git log` to confirm it is committed)**
+- Key upload, test unlock, opening guard, date lock, ballot_crypto.py
+- Migration c2d9f6a1b8e3. Tests: 31 passed, 1 dropped DB connection (rerun it)
+- Added pool_pre_ping to the test engine
+
+**Tests:** 158 at step 1 (157 + 1 on rerun). Step 2 adds 3, expected 161; full run still needed.
+
+**Approved voting design**
+- New key per election, 3 outside trustees, any 2 open; owner holds none
+- Offline key ceremony; trustees check key fingerprint before voting
+- Encrypted ballots, receipts, observer fingerprints, hard close at ends_at
+- Voting needs an approved candidate for every position; own university only
+
+**Next**
+1. Rate limiting (admin code, refresh, student activate and login; 429)
+2. Cast encrypted vote endpoint (check status AND database time)
+3. Receipts, observer fingerprints, DB lock on positions and candidates
+4. Trustee ceremony and counting scripts (choose key-splitting tool with a security reviewer)
+5. Full test run
+
+**Before deploy**
+- Migrations b7c1e4a9d2f0 and c2d9f6a1b8e3 NOT applied to production
+- Set LU_ID_HASH_SECRET on Render and back it up
+- Security review of encryption; admins can still close or archive during voting (decide)
