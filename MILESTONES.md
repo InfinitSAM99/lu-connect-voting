@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (new-login email efc1ade; M1c started)
+**Last updated:** 2026-12-04 (refresh token session binding 4f52a34; M1c started)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -181,7 +181,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 - JWT: RS256, iss=lu-infinit, aud=lu-connect-voting-admin. Access 15 min; refresh 30 days rolling.
 - Admin OTP (sub-admin): 10 min, single-use, `LU-XXXX-XXXX`. Founding OTP: 30 min.
 - Student activation token: 7 days, single-use, `lu_activate_` prefix, carries its row id. Student login token: 30 min, same format, row-locked on use.
-- Refresh token format `lu_rt_<43-char-urlsafe>`.
+- Refresh token format `lu_rt_<32 hex session id>_<43-char secret>`. The id lets refresh load one session row and do one Argon2 check (4f52a34).
 - Student ID numbers: keyed HMAC (`LU_ID_HASH_SECRET`), so duplicates are detectable.
 - Admin and student tokens share one audience; the DB row's role is the discriminator.
 - Key rotation: new keypair, deploy alongside the old, wait 15 min, remove the old.
@@ -282,7 +282,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near.
 - Cast encrypted vote endpoint with race-safe double-vote guard.
 - DB freeze triggers for positions and candidates.
 - Receipt check and public observer report.
-- Full suite green (191).
+- Full suite last run green at 208 (2026-12-04, before efc1ade and 4f52a34). Since then verified by file only.
 
 **Remaining**
 1. Fix for limitation 27 (voter-ballot link).
@@ -456,9 +456,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 
 ## Before deploy (checklist)
 
-- Also apply `f6a1c4d8b2e9` (block early stop) after `e5b9c3d7f2a8`.
-
-- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`. Review each first; re-run `alembic current` after.
+- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`. Review each first; re-run `alembic current` after.
 - Set `LU_ID_HASH_SECRET` on Render and back it up somewhere safe (losing it breaks duplicate detection for imported students).
 - Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
 - Keep `LU_RATE_LIMIT_ENABLED` unset or `true` in production.
@@ -501,14 +499,15 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 
 ## NEXT (in order)
 
-**Handoff 2026-12-04**
-- New-login email done (efc1ade), 51 targeted tests passed. Last full run was before it.
+**Handoff 2026-12-04 (updated)**
+- Refresh token lookup fix DONE (4f52a34): token carries its session id, one row lookup, one Argon2 check. Old refresh tokens in circulation stop working (acceptable before real users).
+- Verified by file, NOT a full run: test_refresh_token, test_student_refresh, test_security (33), test_auth_edge_cases (20), test_auth_endpoints (17), test_otp_lifecycle (11), test_student_login (11), test_student_profile (17). All passed.
+- Full suite has not been run since efc1ade. On the phone, run one file at a time (long runs drop on the network and hang). Never run two pytest processes at once: they share one Neon test DB and deadlock (seen 2026-12-04). Plan: run the full suite in GitHub Actions CI.
 - M1c started. `neondb_owner` has BYPASSRLS (checked on test DB), so the app needs a limited `lu_app` role created with SQL, not the Neon Console.
 - Tests can run API requests as `lu_app` with SET ROLE. Set the university per transaction. Public routes need narrow lookup functions.
-- Fix first (confirm in code): `auth_service.py` near line 271 appears to check every live session on refresh. Put the session id in the refresh token.
 
-1. Refresh token lookup fix and tests.
-2. M1c row-level security and least-privilege role.
+1. M1c row-level security and least-privilege role (plan in prose first).
+2. CI that runs the full suite (GitHub Actions).
 3. Security headers.
 4. Security reviewer: limitation 27 and ballot_crypto.py.
 5. Trustee ceremony and counting scripts.
