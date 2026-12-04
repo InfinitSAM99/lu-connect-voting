@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 from app.api.database import get_db
 from app.core import security
 from app.models.membership import AdminSession, UniversityMember
+from app.core.database import set_tenant
 
 
 # ======================================================================
@@ -120,6 +121,7 @@ def _authenticate(
     except (KeyError, ValueError, TypeError):
         raise _UNAUTHORIZED
 
+    set_tenant(db, university_id)
     member = db.get(UniversityMember, member_id)
     if member is None:
         raise _UNAUTHORIZED
