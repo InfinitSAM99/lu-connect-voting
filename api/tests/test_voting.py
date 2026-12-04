@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from sqlalchemy import text
 
+from tests.session_helper import add_test_session
 from app.core import ballot_crypto, security
 from app.models.membership import UniversityMember
 
@@ -21,6 +22,7 @@ def _student(db_session, uni_id, status="active"):
     )
     db_session.add(m)
     db_session.commit()
+    add_test_session(db_session, m)
     return m
 
 
@@ -30,6 +32,7 @@ def _headers(member):
         university_id=str(member.university_id),
         role=member.role,
         is_founding_admin=member.is_founding_admin,
+        session_id=str(member.id),
     )
     return {"Authorization": f"Bearer {token}"}
 

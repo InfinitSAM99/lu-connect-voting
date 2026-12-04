@@ -526,6 +526,7 @@ def refresh_access_token(
     session_row.last_used_at = datetime.now(timezone.utc)
 
     access_token = security.sign_access_token(
+        session_id=str(session_row.id),
         member_id=str(member.id),
         university_id=str(member.university_id),
         role=member.role,

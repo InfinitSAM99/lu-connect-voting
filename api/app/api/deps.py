@@ -31,6 +31,7 @@ token, with the expected role.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
@@ -40,7 +41,7 @@ from sqlalchemy.orm import Session
 
 from app.api.database import get_db
 from app.core import security
-from app.models.membership import UniversityMember
+from app.models.membership import AdminSession, UniversityMember
 
 
 # ======================================================================
@@ -129,6 +130,16 @@ def _authenticate(
         raise _UNAUTHORIZED
     if member.role != expected_role:
         raise _UNAUTHORIZED
+    if expected_role == "student":
+        # A newer login deletes this row, which blocks the old device.
+        try:
+            session_id = UUID(claims["sid"])
+        except (KeyError, ValueError, TypeError):
+            raise _UNAUTHORIZED
+        row = db.get(AdminSession, session_id)
+        if (row is None or row.member_id != member.id
+                or row.expires_at <= datetime.now(timezone.utc)):
+            raise _UNAUTHORIZED
 
     return member
 

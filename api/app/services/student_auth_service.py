@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -192,7 +192,21 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
     if member.status == "pending" and matched.purpose == "activation":
         member.status = "active"
 
+    from app.models.membership import AdminSession  # reuse the sessions table
+
+    # Latest login wins. The lock makes simultaneous logins take turns.
+    session.execute(
+        select(UniversityMember.id)
+        .where(UniversityMember.id == member.id)
+        .with_for_update(key_share=True)
+    )
+    session.execute(
+        delete(AdminSession).where(AdminSession.member_id == member.id)
+    )
+    session_id = uuid.uuid4()
+
     access_token = security.sign_access_token(
+        session_id=str(session_id),
         member_id=str(member.id),
         university_id=str(member.university_id),
         role=member.role,
@@ -200,9 +214,8 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
     )
 
     _raw, prefixed = security.generate_refresh_token()
-    from app.models.membership import AdminSession  # reuse the sessions table
     session.add(AdminSession(
-        id=uuid.uuid4(),
+        id=session_id,
         member_id=member.id,
         token_hash=security.hash_secret(prefixed),
         device_label=None,

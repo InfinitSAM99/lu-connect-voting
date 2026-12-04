@@ -268,6 +268,7 @@ def sign_access_token(
     university_id: str,
     role: str,
     is_founding_admin: bool,
+    session_id: str | None = None,
 ) -> str:
     """
     Sign an RS256 access token for an authenticated admin.
@@ -296,6 +297,8 @@ def sign_access_token(
         "role": role,
         "is_founding_admin": is_founding_admin,
     }
+    if session_id:
+        payload["sid"] = session_id
     return jwt.encode(
         payload,
         _load_private_key(),

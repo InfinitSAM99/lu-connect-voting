@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from tests.session_helper import add_test_session
 from app.core import security
 from app.core.config import settings
 from app.models.membership import UniversityMember
@@ -38,6 +39,7 @@ def _make_student(db_session, uni_id, status="active"):
     )
     db_session.add(student)
     db_session.commit()
+    add_test_session(db_session, student)
     return student
 
 
@@ -61,6 +63,7 @@ def _bearer(member_id, university_id, role="student"):
         university_id=str(university_id),
         role=role,
         is_founding_admin=False,
+        session_id=str(member_id),
     )
     return {"Authorization": f"Bearer {token}"}
 

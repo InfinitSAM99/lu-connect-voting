@@ -6,6 +6,7 @@ import uuid
 
 from fastapi.testclient import TestClient
 
+from tests.session_helper import add_test_session
 from app.core import security
 from app.models.membership import UniversityMember
 
@@ -32,6 +33,7 @@ def _make_student(
     )
     db_session.add(student)
     db_session.commit()
+    add_test_session(db_session, student)
     return student
 
 
@@ -41,6 +43,7 @@ def _headers_for(member):
         university_id=str(member.university_id),
         role=member.role,
         is_founding_admin=member.is_founding_admin,
+        session_id=str(member.id),
     )
     return {"Authorization": f"Bearer {token}"}
 
