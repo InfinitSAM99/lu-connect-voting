@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     LU_JWT_ISSUER: str = "lu-infinit"
     LU_JWT_AUDIENCE_ADMIN: str = "lu-connect-voting-admin"
 
+    # HMAC key for student ID numbers. Never change it once data exists.
+    LU_ID_HASH_SECRET: str = Field(default="")
+
     # Token lifespans (values in minutes / days; code converts to timedeltas).
     LU_JWT_ACCESS_TTL_MINUTES: int = 15
     LU_JWT_REFRESH_TTL_DAYS: int = 30

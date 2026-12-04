@@ -223,3 +223,8 @@ def client(test_engine):
             yield c
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def id_hash_secret(monkeypatch):
+    monkeypatch.setattr(settings, "LU_ID_HASH_SECRET", "test-only-" + "x" * 40)

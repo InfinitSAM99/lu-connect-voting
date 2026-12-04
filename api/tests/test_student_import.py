@@ -70,7 +70,7 @@ class TestStudentImport:
         alice = next(s for s in students if s.admission_number == "S001")
         assert alice.status == "pending"
         assert alice.id_number_hash is not None  # Hashed successfully
-        assert security.verify_secret("12345678", alice.id_number_hash)
+        assert alice.id_number_hash == security.hash_id_number("12345678", uni_id)
 
     def test_partial_success(
         self, client: TestClient, db_session, make_founding_admin

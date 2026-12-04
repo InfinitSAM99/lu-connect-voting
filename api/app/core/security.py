@@ -17,6 +17,8 @@ Functions in this module fall into four categories:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -87,6 +89,29 @@ def verify_secret(plaintext: str, stored_hash: str) -> bool:
         return _hasher.verify(stored_hash, plaintext)
     except (VerifyMismatchError, InvalidHashError):
         return False
+
+
+def require_id_hash_secret() -> str:
+    secret = settings.LU_ID_HASH_SECRET
+    if len(secret) < 32:
+        raise RuntimeError("LU_ID_HASH_SECRET is not set (32+ characters).")
+    return secret
+
+
+def hash_id_number(id_number: str, university_id: object) -> str:
+    """
+    Deterministic keyed hash, so duplicate ID numbers can be detected.
+    Scoped per university. Spaces and letter case are ignored.
+    """
+    normalised = "".join(id_number.split()).upper()
+    if not normalised:
+        raise ValueError("ID number is empty.")
+    digest = hmac.new(
+        require_id_hash_secret().encode(),
+        f"{university_id}:{normalised}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"hmac-sha256${digest}"
 
 
 def needs_rehash(stored_hash: str) -> bool:

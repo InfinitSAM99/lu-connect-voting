@@ -69,13 +69,17 @@ def _find_existing(
     university_id: uuid.UUID,
     email: str,
     admission_number: str,
+    id_hash: str | None = None,
 ) -> UniversityMember | None:
     """First member of this university with the same email or admission number."""
+    match = (UniversityMember.email == email) | (
+        UniversityMember.admission_number == admission_number
+    )
+    if id_hash is not None:
+        match = match | (UniversityMember.id_number_hash == id_hash)
     return session.execute(
         select(UniversityMember).where(
-            UniversityMember.university_id == university_id,
-            (UniversityMember.email == email)
-            | (UniversityMember.admission_number == admission_number),
+            UniversityMember.university_id == university_id, match
         )
     ).scalars().first()
 
@@ -109,6 +113,9 @@ def process_student_csv(
         missing = REQUIRED_HEADERS - actual_headers
         raise ValueError(f"CSV is missing required columns: {', '.join(missing)}")
 
+    if "id_number" in actual_headers:
+        security.require_id_hash_secret()
+
     # 3. Process rows
     total_rows = 0
     success_count = 0
@@ -131,21 +138,28 @@ def process_student_csv(
             # Emails are stored lowercased, so compare lowercased.
             email = str(data.email).lower()
 
+            id_hash = (
+                security.hash_id_number(data.id_number, university_id)
+                if data.id_number
+                else None
+            )
+
             existing = _find_existing(
                 session,
                 university_id=university_id,
                 email=email,
                 admission_number=data.admission_number,
+                id_hash=id_hash,
             )
             if existing:
                 if existing.email == email:
                     raise ValueError(f"Email {data.email} is already registered.")
-                raise ValueError(
-                    f"Admission number {data.admission_number} is already registered."
-                )
+                if existing.admission_number == data.admission_number:
+                    raise ValueError(
+                        f"Admission number {data.admission_number} is already registered."
+                    )
+                raise ValueError("ID number is already registered.")
 
-            # Hash ID number if provided
-            id_hash = security.hash_secret(data.id_number) if data.id_number else None
 
             member = UniversityMember(
                 id=uuid.uuid4(),
