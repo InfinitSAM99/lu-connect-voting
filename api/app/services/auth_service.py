@@ -250,32 +250,32 @@ def _load_live_session_for_refresh(
     session: Session, *, prefixed_refresh_token: str
 ) -> AdminSession:
     """
-    Find a live AdminSession row whose hash matches the given refresh
-    token. A live session means: unconsumed (we never 'consume' refresh
-    sessions — they're rotated by last_used_at), not expired.
+    Load the one live session named by the refresh token, then verify
+    the token against its stored hash (one Argon2 check).
 
-    We must load by member and verify each hash because we store hashes,
-    not plaintext, so we cannot do a direct WHERE token_hash = hash(x)
-    lookup with pgcrypto. However: because hashes are salted per row,
-    every verification is unique. To avoid an O(N) scan we rely on
-    the fact that sessions are revoked by setting expires_at = now,
-    so we can filter to unexpired rows first, then do a Python-side
-    constant-time verify per row.
-
-    In practice a single admin will have very few sessions (typically
-    1-3 devices), so this is O(small). If it ever becomes O(large),
-    we can add a deterministic lookup column.
+    The token carries its session id (lu_rt_<id>_<secret>), so there is
+    no scan over other sessions. Any failure (malformed, unknown id,
+    expired or revoked, wrong secret) raises the same
+    InvalidRefreshToken so callers cannot tell them apart.
     """
+    parsed = security.parse_refresh_token(prefixed_refresh_token)
+    if parsed is None:
+        raise InvalidRefreshToken("Refresh token is invalid or expired.")
+    session_id, _secret = parsed
+
     now = datetime.now(timezone.utc)
-    candidates = session.execute(
-        select(AdminSession).where(AdminSession.expires_at > now)
-    ).scalars().all()
+    row = session.execute(
+        select(AdminSession).where(
+            AdminSession.id == session_id,
+            AdminSession.expires_at > now,
+        )
+    ).scalar_one_or_none()
 
-    for row in candidates:
-        if security.verify_secret(prefixed_refresh_token, row.token_hash):
-            return row
-
-    raise InvalidRefreshToken("Refresh token is invalid or expired.")
+    if row is None or not security.verify_secret(
+        prefixed_refresh_token, row.token_hash
+    ):
+        raise InvalidRefreshToken("Refresh token is invalid or expired.")
+    return row
 
 
 # ======================================================================
@@ -460,13 +460,14 @@ def consume_code(
         is_founding_admin=member.is_founding_admin,
     )
 
-    _raw_refresh, prefixed_refresh = security.generate_refresh_token()
+    session_id = uuid.uuid4()
+    _raw_refresh, prefixed_refresh = security.generate_refresh_token(session_id)
     refresh_ttl = timedelta(days=settings.LU_JWT_REFRESH_TTL_DAYS)
     refresh_expires_at = datetime.now(timezone.utc) + refresh_ttl
 
     session.add(
         AdminSession(
-            id=uuid.uuid4(),
+            id=session_id,
             member_id=member.id,
             token_hash=security.hash_secret(prefixed_refresh),
             device_label=None,

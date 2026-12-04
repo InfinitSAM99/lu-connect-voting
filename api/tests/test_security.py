@@ -92,21 +92,46 @@ class TestGenerateOTP:
 
 class TestGenerateRefreshToken:
     def test_returns_two_values(self):
-        raw, prefixed = security.generate_refresh_token()
+        import uuid
+        raw, prefixed = security.generate_refresh_token(uuid.uuid4())
         assert isinstance(raw, str) and isinstance(prefixed, str)
 
     def test_prefixed_starts_with_lu_rt(self):
-        _, prefixed = security.generate_refresh_token()
+        import uuid
+        _, prefixed = security.generate_refresh_token(uuid.uuid4())
         assert prefixed.startswith("lu_rt_")
 
-    def test_prefixed_is_raw_with_prefix(self):
-        raw, prefixed = security.generate_refresh_token()
-        assert prefixed == f"lu_rt_{raw}"
+    def test_prefixed_carries_session_id_and_secret(self):
+        import uuid
+        sid = uuid.uuid4()
+        raw, prefixed = security.generate_refresh_token(sid)
+        assert prefixed == f"lu_rt_{sid.hex}_{raw}"
 
     def test_two_calls_differ(self):
-        a, _ = security.generate_refresh_token()
-        b, _ = security.generate_refresh_token()
+        import uuid
+        sid = uuid.uuid4()
+        a, _ = security.generate_refresh_token(sid)
+        b, _ = security.generate_refresh_token(sid)
         assert a != b
+
+    def test_parse_round_trip(self):
+        import uuid
+        sid = uuid.uuid4()
+        raw, prefixed = security.generate_refresh_token(sid)
+        assert security.parse_refresh_token(prefixed) == (sid, raw)
+
+    def test_parse_rejects_malformed(self):
+        import uuid
+        good = uuid.uuid4().hex
+        bad = [
+            "", "not-a-token", "lu_rt_", "lu_rt_" + "A" * 43,
+            "lu_rt_" + "z" * 32 + "_" + "A" * 43,
+            "lu_rt_" + good + "-" + "A" * 43,
+            "lu_rt_" + good[:31] + "_" + "A" * 43,
+            None, 123,
+        ]
+        for token in bad:
+            assert security.parse_refresh_token(token) is None, token
 
 
 # ======================================================================

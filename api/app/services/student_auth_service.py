@@ -216,7 +216,7 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
         is_founding_admin=member.is_founding_admin,
     )
 
-    _raw, prefixed = security.generate_refresh_token()
+    _raw, prefixed = security.generate_refresh_token(session_id)
     session.add(AdminSession(
         id=session_id,
         member_id=member.id,

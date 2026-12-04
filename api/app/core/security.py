@@ -159,23 +159,37 @@ def generate_otp_code() -> tuple[str, str]:
     return raw, display
 
 
-def generate_refresh_token() -> tuple[str, str]:
+def generate_refresh_token(session_id) -> tuple[str, str]:
     """
-    Generate a refresh token.
+    Generate a refresh token bound to its session row.
 
-    Returns (plaintext, plaintext_with_prefix):
-      - plaintext               — the raw 256-bit URL-safe string.
-      - plaintext_with_prefix   — same string with "lu_rt_" prefix,
-                                  returned to the client and greppable
-                                  in logs if ever leaked.
+    Format: lu_rt_<32 hex chars of session id>_<43-char secret>.
+    The id lets refresh load ONE row and do ONE Argon2 check.
+    The id is not secret; the part after it is.
 
-    The plaintext (either form — they hash to different values) is
-    hashed with hash_secret() before storage. We hash the *prefixed*
-    form, and the client sends back the prefixed form, so the flow is
-    consistent.
+    Returns (raw_secret, prefixed_token). The prefixed form is what
+    the client holds and what gets hashed for storage.
     """
-    raw = secrets.token_urlsafe(32)  # 32 bytes → ~43 chars base64url
-    return raw, f"lu_rt_{raw}"
+    raw = secrets.token_urlsafe(32)
+    return raw, f"lu_rt_{session_id.hex}_{raw}"
+
+
+def parse_refresh_token(token: str):
+    """
+    Split a prefixed refresh token into (session_id, secret).
+    Returns None for anything malformed. Never raises.
+    """
+    import uuid as _uuid
+
+    if not isinstance(token, str) or not token.startswith("lu_rt_"):
+        return None
+    body = token[len("lu_rt_"):]
+    if len(body) < 34 or body[32] != "_":
+        return None
+    try:
+        return _uuid.UUID(hex=body[:32]), body[33:]
+    except ValueError:
+        return None
 
 
 def generate_university_api_key() -> tuple[str, str]:
