@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (one session per student, commit 773e95e)
+**Last updated:** 2026-12-04 (new-login email efc1ade; M1c started)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -285,7 +285,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near.
 - Full suite green (191).
 
 **Remaining**
-1. New-login email; fix for limitation 27 (voter-ballot link).
+1. Fix for limitation 27 (voter-ballot link).
 2. Trustee ceremony and counting scripts (key generation, 2-of-3 splitting, decrypt and tally, trustees sign the observer fingerprint). Key-splitting tool to be chosen with a security reviewer.
 3. Independent review of `ballot_crypto.py`.
 4. Deploy prep (see "Before deploy").
@@ -338,7 +338,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 
 1. **Access token revocation gap:** valid up to 15 min after revocation; mitigated by the status check on every request.
 2. **No refresh token rotation:** deferred to M10 (add reuse detection).
-3. **No device-trust challenge.** Students: latest login wins (2026-12-04); the new-login email is not built yet. Admins can still hold several sessions.
+3. **No device-trust challenge.** Students: latest login wins (2026-12-04); a replaced session triggers an email (efc1ade). Admins can still hold several sessions.
 4. **No audit log table:** actions go to stdout. Full audit table is M7.
 5. **Same email at multiple universities (admins):** `/auth/consume-code` looks up by email only. Fix: add university_slug to the request.
 6. **No RLS yet:** tenant isolation is app-layer. RLS is M1c.
@@ -501,8 +501,15 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 
 ## NEXT (in order)
 
-1. New-login email for students.
-2. Security headers and least-privilege DB role.
-3. Find a security reviewer; settle limitation 27 and review ballot_crypto.py.
-4. Trustee ceremony and counting scripts.
-5. TOTP 2FA, then deploy prep and the extended smoke test.
+**Handoff 2026-12-04**
+- New-login email done (efc1ade), 51 targeted tests passed. Last full run was before it.
+- M1c started. `neondb_owner` has BYPASSRLS (checked on test DB), so the app needs a limited `lu_app` role created with SQL, not the Neon Console.
+- Tests can run API requests as `lu_app` with SET ROLE. Set the university per transaction. Public routes need narrow lookup functions.
+- Fix first (confirm in code): `auth_service.py` near line 271 appears to check every live session on refresh. Put the session id in the refresh token.
+
+1. Refresh token lookup fix and tests.
+2. M1c row-level security and least-privilege role.
+3. Security headers.
+4. Security reviewer: limitation 27 and ballot_crypto.py.
+5. Trustee ceremony and counting scripts.
+6. TOTP 2FA, deploy prep, extended smoke test.
