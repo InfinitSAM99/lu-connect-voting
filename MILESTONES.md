@@ -347,7 +347,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 20. **Emails sent from in-process background tasks:** lost on restart, no retry. Proper queue in M10.
 21. **Per-IP rate limits and shared campus Wi-Fi:** many students behind one IP can lock each other out (login is 5 per 10 min). Key on IP plus email, or loosen. Also needs `--proxy-headers` on Render so the limit sees the real client IP.
 22. **Insertion-order correlation:** someone with raw database access could match `voter_participation` rows to `ballots` by insertion order. Options: shuffled export for counting, or separate transactions.
-23. **Admins can still move `voting -> closed/archived` early.** See Open Decisions.
+23. ~~Admins can close voting early~~ — fixed 2026-12-04 (app check and trigger).
 24. **Observer fingerprint trusts the server** until trustees (and observers who record it at close) sign or store it.
 25. **`ballot_crypto.py` has had no independent review.** Non-negotiable before real elections.
 26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
@@ -385,6 +385,8 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 ---
 
 ## Open Decisions (need the owner's answer)
+
+**Decided 2026-12-04 (item 1, early close):** no early stop. Voting runs to `ends_at`; if something serious happens, do not certify and re-conduct the election.
 
 1. **Admin early-close** (`voting -> closed/archived` before `ends_at`):
    (a) block until `ends_at` passes (database time); (b) only the founding admin may stop early, with an audit row; (c) leave as is. **Recommendation: (b)** (needs a small migration and an audit table).
@@ -446,6 +448,8 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 ---
 
 ## Before deploy (checklist)
+
+- Also apply `f6a1c4d8b2e9` (block early stop) after `e5b9c3d7f2a8`.
 
 - Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`. Review each first; re-run `alembic current` after.
 - Set `LU_ID_HASH_SECRET` on Render and back it up somewhere safe (losing it breaks duplicate detection for imported students).

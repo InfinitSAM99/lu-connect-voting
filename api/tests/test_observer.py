@@ -8,8 +8,12 @@ from tests.test_voting import _setup, _student, _vote
 
 
 def _status(db_session, ids, status):
+    # Test shortcut: skip the early-stop trigger within one transaction.
+    toggle = "ALTER TABLE elections {} TRIGGER trg_elections_no_early_stop"
+    db_session.execute(text(toggle.format("DISABLE")))
     db_session.execute(text("UPDATE elections SET status=:s WHERE id=:e"),
                        {"s": status, "e": ids["e"]})
+    db_session.execute(text(toggle.format("ENABLE")))
     db_session.commit()
 
 

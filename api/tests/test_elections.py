@@ -167,6 +167,18 @@ class TestPositions:
         assert r.json()["detail"]["error"] == "election_locked"
 
 
+def _end_voting(db_session, election_id):
+    # Test shortcut: move the dates into the past within one transaction.
+    from sqlalchemy import text
+    toggle = "ALTER TABLE elections {} TRIGGER trg_elections_lock"
+    db_session.execute(text(toggle.format("DISABLE")))
+    db_session.execute(text(
+        "UPDATE elections SET starts_at = now() - interval '2 hours', "
+        "ends_at = now() - interval '1 hour' WHERE id = :e"), {"e": election_id})
+    db_session.execute(text(toggle.format("ENABLE")))
+    db_session.commit()
+
+
 class TestStatusTransitions:
     def test_valid_transition_chain(self, client, db_session, make_founding_admin):
         uni_id, admin_id = make_founding_admin()
@@ -178,6 +190,8 @@ class TestStatusTransitions:
 
         chain = ["nominations", "scheduled", "voting", "closed", "certified", "archived"]
         for s in chain:
+            if s == "closed":
+                _end_voting(db_session, election_id)
             if s == "voting":
                 _make_voting_ready(db_session, election_id)
             r = client.patch(

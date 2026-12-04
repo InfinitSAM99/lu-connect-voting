@@ -143,6 +143,11 @@ def update_election_status(
             f"Allowed: {sorted(allowed)}"
         )
 
+    if election.status == "voting":
+        now = session.execute(select(func.now())).scalar_one()
+        if election.ends_at is None or now < election.ends_at:
+            raise InvalidStatusTransition("Voting cannot stop before ends_at.")
+
     # Additional guardrails
     if new_status in ("scheduled", "voting") and not (election.starts_at and election.ends_at):
         raise InvalidElectionDates(
@@ -152,9 +157,10 @@ def update_election_status(
     if new_status == "voting":
         _require_ready_for_voting(session, election)
 
+    old_status = election.status
     election.status = new_status
     session.flush()
-    logger.info("Election %s transitioned %s -> %s", election.id, election.status, new_status)
+    logger.info("Election %s transitioned %s -> %s", election.id, old_status, new_status)
     return election
 
 
