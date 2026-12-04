@@ -6,6 +6,7 @@ from app.api.routes.student_auth import router as student_auth_router
 from app.api.routes.elections import router as elections_router
 from app.api.routes.candidates import router as candidates_router
 from app.api.routes.student_me import router as student_me_router
+from app.api.routes.voting import router as voting_router
 from app.core.config import settings
 
 app = FastAPI(
@@ -23,6 +24,7 @@ app.include_router(student_auth_router)
 app.include_router(elections_router)
 app.include_router(candidates_router)
 app.include_router(student_me_router)
+app.include_router(voting_router)
 
 
 # ----------------------------------------------------------------------
