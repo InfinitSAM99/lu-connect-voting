@@ -1,32 +1,31 @@
 """
 FastAPI dependencies for authentication and authorization.
 
-`get_current_member` is the single auth dependency every protected
-route uses. It does three things in order:
+`get_current_member` (admins) and `get_current_student` (students) are
+the auth dependencies protected routes use. Both run the same checks
+through one shared helper, `_authenticate`, in this order:
 
-  1. Extracts the bearer access token from the Authorization header.
-  2. Verifies the JWT (signature, issuer, audience, expiry).
-  3. Loads the university_members row and checks status='active'.
+  1. Extract the bearer access token from the Authorization header.
+  2. Verify the JWT (signature, issuer, audience, expiry).
+  3. Load the university_members row and check status='active'.
+  4. Check the token's university_id matches the row.
+  5. Check the DB row's role equals the role the dependency expects.
 
-If any step fails, raises HTTPException 401. The route never sees an
-unauthenticated request.
+Any failure raises HTTP 401. The route never sees an unauthenticated
+request.
 
-Why we ALSO check status='active' on every request even though the
-access token was already valid when issued:
-
+Why status='active' is checked on every request:
 - Access tokens live up to 15 minutes.
-- If a founding admin revokes a sub-admin, that sub-admin's access
-  token is still cryptographically valid until its natural expiry.
-- The status check is the ONLY thing that kills their access
-  immediately.
-- 15 min is short enough that an attacker with a leaked token can't
-  do much damage; but 0 seconds is better than 15 min, and the cost
-  of this check is one indexed SELECT per request.
+- A revoked member's token stays cryptographically valid until expiry.
+- The status check is the ONLY thing that kills access immediately.
 
-The middleware does NOT re-verify the member's university_id matches
-anything — that scoping is the route's job. This dependency's only
-guarantee is: the caller is a live admin of the university_id in
-their token.
+Why the role comes from the DB row, not the JWT:
+- Admin and student tokens share one audience, so the audience cannot
+  tell them apart. The DB row is the source of truth.
+
+Scoping to a university is the route's job. These dependencies only
+guarantee the caller is a live member of the university_id in their
+token, with the expected role.
 """
 
 from __future__ import annotations
@@ -45,26 +44,36 @@ from app.models.membership import UniversityMember
 
 
 # ======================================================================
-# Current member object yielded to routes
+# Objects yielded to routes
 # ======================================================================
 
 @dataclass(frozen=True)
 class CurrentMember:
+    """The authenticated admin caller."""
+    id: UUID
+    university_id: UUID
+    email: str
+    full_name: str
+    role: str  # always "admin" for this dependency
+    is_founding_admin: bool
+
+
+@dataclass(frozen=True)
+class CurrentStudent:
     """
-    The authenticated caller. Contains the same fields as the JWT
-    claims plus a few DB-sourced ones (email, full_name) so route
-    handlers don't need a second query.
+    The authenticated student caller. Never includes id_number_hash.
     """
     id: UUID
     university_id: UUID
     email: str
     full_name: str
-    role: str  # "admin" (students use a different endpoint family)
-    is_founding_admin: bool
+    admission_number: str | None
+    course: str | None
+    profile_picture_url: str | None
 
 
 # ======================================================================
-# Dependency
+# Shared authentication
 # ======================================================================
 
 _UNAUTHORIZED = HTTPException(
@@ -86,24 +95,22 @@ def _extract_bearer(authorization: str | None) -> str:
     return parts[1]
 
 
-def get_current_member(
-    authorization: Annotated[str | None, Header()] = None,
-    db: Session = Depends(get_db),
-) -> CurrentMember:
+def _authenticate(
+    authorization: str | None,
+    db: Session,
+    expected_role: str,
+) -> UniversityMember:
     """
-    FastAPI dependency. Returns the authenticated CurrentMember.
-    Raises 401 on any failure.
+    Shared checks for every protected dependency. Returns the live
+    UniversityMember row, or raises 401.
     """
     token = _extract_bearer(authorization)
 
     try:
         claims = security.verify_access_token(token)
     except jwt.PyJWTError:
-        # Any JWT failure (expired, invalid signature, wrong audience,
-        # wrong issuer, malformed) becomes the same 401. We do not
-        # distinguish in the response because doing so would leak
-        # whether a token was "once valid but expired" versus "never
-        # valid" — not helpful to legitimate clients, only to attackers.
+        # Any JWT failure becomes the same 401. We do not distinguish
+        # expired from never-valid: that would only help attackers.
         raise _UNAUTHORIZED
 
     try:
@@ -118,13 +125,24 @@ def get_current_member(
     if member.status != "active":
         raise _UNAUTHORIZED
     if member.university_id != university_id:
-        # Token claims don't match DB — refuse.
+        # Token claims don't match DB: refuse.
         raise _UNAUTHORIZED
-    if member.role != "admin":
-        # This dependency is for the admin app. Students will use a
-        # different dependency in Milestone 3 that checks role='student'.
+    if member.role != expected_role:
         raise _UNAUTHORIZED
 
+    return member
+
+
+# ======================================================================
+# Dependencies
+# ======================================================================
+
+def get_current_member(
+    authorization: Annotated[str | None, Header()] = None,
+    db: Session = Depends(get_db),
+) -> CurrentMember:
+    """Authenticated admin. Raises 401 on any failure."""
+    member = _authenticate(authorization, db, "admin")
     return CurrentMember(
         id=member.id,
         university_id=member.university_id,
@@ -135,12 +153,29 @@ def get_current_member(
     )
 
 
+def get_current_student(
+    authorization: Annotated[str | None, Header()] = None,
+    db: Session = Depends(get_db),
+) -> CurrentStudent:
+    """Authenticated, active student. Raises 401 on any failure."""
+    member = _authenticate(authorization, db, "student")
+    return CurrentStudent(
+        id=member.id,
+        university_id=member.university_id,
+        email=member.email,
+        full_name=member.full_name,
+        admission_number=member.admission_number,
+        course=member.course,
+        profile_picture_url=member.profile_picture_url,
+    )
+
+
 def require_admin(
     member: CurrentMember = Depends(get_current_member),
 ) -> CurrentMember:
     """
-    Strict dependency: only admins can proceed. Non-admin roles
-    (like students) get 403.
+    Strict dependency: only admins can proceed. Kept unchanged for
+    existing routes.
     """
     if member.role != "admin":
         raise HTTPException(
