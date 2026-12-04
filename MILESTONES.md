@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (after Milestone 3 completion)
+**Last updated:** 2026-12-04 (after resend-activation)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -137,6 +137,7 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies.
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | POST /students/import | bearer (admin) | upload CSV, create pending students, queue activation emails after commit, return summary (+ plaintext tokens in dev mode only) |
+| POST /students/{member_id}/resend-activation | bearer (admin) | new activation token and email for a pending student of own university; 404, 409 not_pending, 502 email_failed |
 | GET /students/me | bearer (student) | the caller's own profile (never includes id_number_hash) |
 | PATCH /students/me | bearer (student) | update `course` and/or `profile_picture_url` only; other fields 422, empty body 400 |
 
@@ -202,23 +203,22 @@ Guard: candidate mutations are only allowed while the election is draft or nomin
 
 ### Test Coverage
 
-**Last full-suite run: 119 passing** (run with pytest-cov). Since then `test_auth_edge_cases.py` added 20 tests, which passed on their own. **Expected total: 139. Confirm with one full run and update this line.** Runtime of a full run: roughly 17+ min (Termux to Neon round trips).
+**Last full-suite run: 149 passed** (2026-12-04, about 19.5 min, Termux to Neon).
 
 | File | Tests |
 |---|---|
-| test_security.py | 22 (Argon2id, OTP gen, refresh token gen, JWT sign/verify/expiry/tamper/wrong-aud/wrong-iss) |
-| test_otp_lifecycle.py | 11 (issue, consume, single-use, expiry, revoked-member block, non-founding block, duplicate email, reissue) |
-| test_auth_endpoints.py | 17 (four admin auth routes, happy and error paths, cross-university isolation) |
-| test_elections.py | 15 (CRUD, positions, status transitions, dates, auth) |
-| test_candidates.py | 15 (CRUD, status transitions, delete rules, tenant isolation, election locking) |
-| test_student_import.py | 9 (CSV import, partial success, duplicate handling, activation flow end-to-end) |
-| test_student_profile.py | 17 (get_current_student, GET/PATCH /students/me, forbidden fields, tenant isolation) |
-| test_m3_hardening.py | 4 (per-row import savepoints, login-token consumption rules) |
-| test_student_login.py | 11 (POST /auth/student/login: generic responses, cooldown, reissue, email failure) |
-| test_import_emails.py | 2 (activation emails after import, one failed email does not fail the rest) |
-| test_auth_edge_cases.py | 20 (token checks in deps, wrong-member token use, service guards, non-UTF-8 CSV, real email code paths with Resend mocked) |
-
-**Open discrepancy:** the first six rows above were recorded earlier and sum to 89 against the 85 tests collected before M3-finish. At least one of the older per-file counts is wrong. The five M3-finish files (54 tests) are accurate, and 85 + 54 = 139. Get true per-file counts with `pytest --collect-only -q` and correct the table.
+| test_security.py | 22 |
+| test_auth_edge_cases.py | 20 |
+| test_auth_endpoints.py | 17 |
+| test_student_profile.py | 17 |
+| test_candidates.py | 15 |
+| test_elections.py | 11 |
+| test_otp_lifecycle.py | 11 |
+| test_student_login.py | 11 |
+| test_resend_activation.py | 10 |
+| test_student_import.py | 9 |
+| test_m3_hardening.py | 4 |
+| test_import_emails.py | 2 |
 
 **Coverage** (pytest-cov, one run at 119 tests; the tool is installed in the venv but deliberately not in requirements.txt): 88% overall. The lowest files at that time were email_service.py (43%, since covered by test_auth_edge_cases.py), database wiring, and unhappy-path error branches in the M2/M4/M5 routes.
 
@@ -251,7 +251,7 @@ lu-connect-voting/
         routes/                  auth, students, student_auth, student_me, elections, candidates
     migrations/versions/         5 migrations (see chain above)
     scripts/smoke_test_production.py
-    tests/                       conftest.py + 11 test files
+    tests/                       conftest.py + 12 test files
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
   database/   SQL / seed assets
   docs/       design notes
@@ -306,16 +306,17 @@ Student auth design: CSV import + magic-link activation (chosen over OCR + secon
 
 **Deliberately not built:**
 - Profile picture upload (needs file storage; URL only for now).
-- Admin "resend activation" endpoint (see limitation 19; decision pending).
 
-**Carried forward:** limitations 16 to 20.
+**Carried forward:** limitations 16, 17, 18 and 20.
+
+**Added after close:** admin resend-activation endpoint (commit 2395191, closes limitation 19).
 
 ### Milestone 4 — Election Management APIs ✅ Complete
 - CRUD for elections and positions.
 - Status state machine with valid transitions, backend-validated.
 - Date validation, UTC storage.
 - Routes own the transaction boundary (fix for the FastAPI 0.165 `get_db` bug).
-- 15 tests.
+- 11 tests.
 
 ### Milestone 5 — Candidate Management ✅ Complete
 - Service (add/list/update-status/delete) and admin-only, tenant-scoped routes; router registered in main.py.
@@ -373,7 +374,9 @@ All four were caught by tests before reaching users:
 8. **Token reissue could violate `ck_student_token_expiry`.** Expiring old tokens set `expires_at` from the app clock, which can break `expires_at > created_at` under clock skew (same class as bug 3). Fixed: `created_at + 1 microsecond`. No test reproduces the skew itself.
 9. **Concurrent token use.** Two simultaneous requests with the same token could both succeed. Fixed with a row lock on the matched token. Not covered by a concurrency test.
 
-The lesson: write tests before declaring a milestone complete.
+10. **Student auth dependency never committed.** `get_current_student` and `_authenticate` in deps.py existed only locally until commit 1bc06b6.
+
+The lesson: write tests before declaring a milestone complete, and check `git status` is clean.
 
 ---
 
@@ -388,14 +391,12 @@ The lesson: write tests before declaring a milestone complete.
 9. **Election can open for voting with zero approved candidates:** `update_election_status` allows scheduled -> voting without checking candidate existence or approval status. Proposed fix is M6 decision 4.
 13. **No index on student_import_batches.uploaded_by:** only university_id is indexed, so "what did admin X import" is a table scan. Minor.
 14. **Audience sharing between admin and student JWTs:** both use `LU_JWT_AUDIENCE_ADMIN`. Role is the only discriminator, checked by the dependency layer. Correct today, but a third role would need an audience-per-role scheme.
-15. **Test count mismatch:** older per-file counts do not sum to the collected total (see Test Coverage). To be reconciled.
 16. **ID number hash cannot detect duplicates:** `id_number_hash` is Argon2, which is salted, so the same ID number hashes differently each time and the unique index on (university_id, id_number_hash) can never fire for real data. The M1b verification of "duplicate student id_number blocked" should be re-checked. Fix: a keyed deterministic hash (HMAC with a server secret) for this column. Decide before M6.
 17. **Token consumption scans all unexpired tokens:** `consume_student_token` loads every unexpired, unconsumed student token and runs an Argon2 check on each. After a large import this is slow per click. Fix: put a lookup ID in the token format. Do before real-world use.
 18. **Login endpoint leaks timing; no rate limiting:** an existing account does an Argon2 hash and an email send, so its response is slower than an unknown one. The 60 s per-student cooldown is a stopgap, not rate limiting. Proper fix is M10.
-19. **No way to resend an activation email:** if an activation email fails, the student stays `pending`; `/auth/student/login` only serves active students and there is no admin resend endpoint. **Decision pending:** build the endpoint, or accept for now.
 20. **Emails are sent from in-process background tasks:** a server restart loses queued emails and there is no retry or delivery tracking. Acceptable for now; revisit with a proper queue in M10.
 
-(Items 7, 8, 10, 11 and 12 from the previous list were fixed in M3-finish; numbers are kept so references stay valid. See "Found by code review" under Bugs.)
+(Items 7, 8, 10, 11 and 12 from the previous list were fixed in M3-finish; numbers are kept so references stay valid. See "Found by code review" under Bugs. Items 15 and 19 were closed on 2026-12-04.)
 
 ---
 
