@@ -364,6 +364,15 @@ def _make_voting_ready(db_session, election_id):
     eid = uuid.UUID(str(election_id))
     db_session.add(ElectionKey(election_id=eid, public_key="k", fingerprint="f",
                                tested_at=datetime.now(timezone.utc)))
+    from sqlalchemy import text as _text
+    _prior = db_session.execute(
+        _text("SELECT status FROM elections WHERE id = :e"), {"e": eid}
+    ).scalar_one()
+    db_session.execute(
+        _text("UPDATE elections SET status = 'nominations' WHERE id = :e"),
+        {"e": eid},
+    )
+    db_session.commit()  # content is frozen once scheduled; unlock to seed
     positions = db_session.execute(
         select(ElectionPosition).where(ElectionPosition.election_id == eid)
     ).scalars().all()
@@ -375,4 +384,9 @@ def _make_voting_ready(db_session, election_id):
     for p in positions:
         db_session.add(Candidate(position_id=p.id, candidate_number=999,
                                  full_name="Ready", status="approved"))
+    db_session.commit()
+    db_session.execute(
+        _text("UPDATE elections SET status = :s WHERE id = :e"),
+        {"s": _prior, "e": eid},
+    )
     db_session.commit()

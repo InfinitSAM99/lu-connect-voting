@@ -44,7 +44,7 @@ def _setup(db_session, uni_id, *, status="voting", starts="-1 hour",
     x = db_session.execute
     x(text(
         "INSERT INTO elections (id, university_id, name, status, "
-        "starts_at, ends_at) VALUES (:e, :u, 'Test', 'scheduled', "
+        "starts_at, ends_at) VALUES (:e, :u, 'Test', 'draft', "
         f"now() + interval '{starts}', now() + interval '{ends}')"
     ), {"e": ids["e"], "u": uni_id})
     for pk, title, order, req in (("p1", "President", 1, True),
