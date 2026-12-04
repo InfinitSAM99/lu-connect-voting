@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (after the full green test run, 191 passed)
+**Last updated:** 2026-12-04 (one session per student, commit 773e95e)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -11,15 +11,15 @@ This file is the single source of truth for what has been built, what was decide
 ## Current State (as of 2026-12-04)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Four newer migrations are NOT applied** (see "Before deploy").
-- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `e5b9c3d7f2a8`.
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Five newer migrations are NOT applied** (see "Before deploy").
+- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `f6a1c4d8b2e9`.
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** single `main` branch, all work pushed.
 - **Runtime environment:** Android + Termux + `proot-distro` Ubuntu, Python 3.12, venv at `api/.venv`.
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
-- **Full suite:** 191 passed on 2026-12-04 (about 33 min, Termux to Neon). The run that found 5 failures was followed by a fix and a rerun of the two affected files (14 passed); the failures were old test helpers inserting positions after the freeze, not product bugs.
+- **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
 - **Test DB:** migrations applied through head by the test suite.
 - **Production DB:** at `5dbf6ead3d27`; constraint-level re-inspection not performed. None of the M6 schema is on production yet.
 
@@ -30,7 +30,7 @@ This file is the single source of truth for what has been built, what was decide
 
 (Production currently has the first 10 plus `alembic_version` = 11 tables.)
 
-**Migration chain** (linear, head = `e5b9c3d7f2a8`):
+**Migration chain** (linear, head = `f6a1c4d8b2e9`):
 
 ```
 <base>
@@ -43,6 +43,7 @@ This file is the single source of truth for what has been built, what was decide
   -> c2d9f6a1b8e3  key test and date lock             (not on production)
   -> d4a8b2c6e1f7  add rate_limit_hits                (not on production)
   -> e5b9c3d7f2a8  lock positions and candidates      (not on production)
+  -> f6a1c4d8b2e9  block early stop            (not on production)
 ```
 
 #### universities
@@ -104,6 +105,7 @@ This file is the single source of truth for what has been built, what was decide
 - `trg_election_keys_lock`: the election key cannot be inserted, changed or deleted once the election is `voting`, `closed`, `certified` or `archived`.
 - `trg_elections_lock` (`lock_election_dates`): once an election is in `voting` or later, dates and university cannot change and status cannot go back to draft/nominations/scheduled.
 - `trg_positions_lock` and `trg_candidates_lock` (e5b9c3d7f2a8): positions and candidates cannot be inserted, updated or deleted once the election is `scheduled` or later. They take `FOR SHARE` on the election row so a status change and a content write cannot interleave. Moving back to `nominations` unlocks (the state machine allows it from `scheduled`).
+- `trg_elections_no_early_stop` (f6a1c4d8b2e9): status cannot leave `voting` before `ends_at` (database time).
 
 ### API Endpoints
 
@@ -168,6 +170,7 @@ Guards:
 - ->scheduled and ->voting require both starts_at and ends_at.
 - ->voting requires a TESTED election key and at least one approved candidate in every position (`_require_ready_for_voting`). This closes former limitation 9.
 - Positions and candidates are frozen from `scheduled` onward, in both the app and the database.
+- Leaving `voting` is blocked before `ends_at`, in the app and the database.
 
 Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rejected and withdrawn are terminal. Mutations only while the election is draft or nominations (`MUTABLE_ELECTION_STATES`), now also enforced by DB triggers.
 
@@ -185,6 +188,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 
 **Ballots (`app/core/ballot_crypto.py` — NEEDS INDEPENDENT SECURITY REVIEW)**
 - Sealed box: ephemeral X25519 + HKDF-SHA256 (info binds the scheme name, ephemeral and recipient public keys) + AES-256-GCM. Output: ephemeral public key (32) | nonce (12) | ciphertext.
+- Since 2026-12-04 (`lu-vote-v2`): ballots and key challenges are bound to their election as authenticated data.
 - Ballot plaintext: JSON map `position_id -> candidate_id` (null for a skipped optional position), length-prefixed and zero-padded to a multiple of 1024 bytes sized by the number of positions, so ciphertext length does not reveal skips.
 - Receipt: `LU-` + 128 random bits (urlsafe). Only its sha256 is stored.
 - Vote transaction: election row locked `FOR SHARE` (an admin status change waits for in-flight votes); status AND database time must both say voting is open; key must be tested; every required position needs an approved candidate of that position; participation insert (`ON CONFLICT DO NOTHING ... RETURNING`) and ballot insert happen in one transaction. A failed ballot does not burn the vote.
@@ -199,7 +203,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 
 ### Test Coverage
 
-**Last full-suite run: 191 passed** (2026-12-04).
+**Last full-suite run: 2026-12-04, 208 tests** (see Verification provenance).
 
 New this session: test_voting.py (16, including a concurrent double-vote test and decrypting a stored ballot), test_observer.py (7), test_rate_limit.py (3), test_content_lock.py (4), plus the election-key and voting-guard tests added in M6 step 2. Earlier files unchanged: test_security, test_auth_edge_cases, test_auth_endpoints, test_student_profile, test_candidates, test_elections, test_otp_lifecycle, test_student_login, test_resend_activation, test_student_import, test_m3_hardening, test_import_emails.
 
@@ -235,7 +239,7 @@ lu-connect-voting/
         deps.py                  get_current_member, get_current_student, require_admin
         routes/                  auth, students, student_auth, student_me, elections,
                                  candidates, voting, observer
-    migrations/versions/         9 migrations (chain above)
+    migrations/versions/         10 migrations (chain above)
     scripts/smoke_test_production.py
     tests/                       conftest.py + test files
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
@@ -281,7 +285,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near.
 - Full suite green (191).
 
 **Remaining**
-1. Decide admin early-close (see Open Decisions).
+1. New-login email; fix for limitation 27 (voter-ballot link).
 2. Trustee ceremony and counting scripts (key generation, 2-of-3 splitting, decrypt and tally, trustees sign the observer fingerprint). Key-splitting tool to be chosen with a security reviewer.
 3. Independent review of `ballot_crypto.py`.
 4. Deploy prep (see "Before deploy").
@@ -334,7 +338,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 
 1. **Access token revocation gap:** valid up to 15 min after revocation; mitigated by the status check on every request.
 2. **No refresh token rotation:** deferred to M10 (add reuse detection).
-3. **No device-trust challenge and no session limit:** a second phone creates a second session; nothing signs the first out. Planned: latest login wins (see Open Decisions).
+3. **No device-trust challenge.** Students: latest login wins (2026-12-04); the new-login email is not built yet. Admins can still hold several sessions.
 4. **No audit log table:** actions go to stdout. Full audit table is M7.
 5. **Same email at multiple universities (admins):** `/auth/consume-code` looks up by email only. Fix: add university_slug to the request.
 6. **No RLS yet:** tenant isolation is app-layer. RLS is M1c.
@@ -371,6 +375,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 - Admin tokens: 30-day rolling refresh. Founding admin cannot self-revoke; goes through LU INFINIT (M9). Founding admin codes issued only by LU INFINIT.
 - Admin 15-cap enforced by DB trigger.
 - Student auth: CSV import + magic link. No self-registration.
+- One session per student: access tokens carry the session id, checked on every student request.
 - Students may edit only `course` and `profile_picture_url`.
 - Rate limiting is Postgres-backed (database time, shared across instances) rather than in-memory.
 - Content freeze starts at `scheduled` (option (a)); an admin who needs a fix moves the election back to `nominations`.
@@ -387,6 +392,8 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 ## Open Decisions (need the owner's answer)
 
 **Decided 2026-12-04 (item 1, early close):** no early stop. Voting runs to `ends_at`; if something serious happens, do not certify and re-conduct the election.
+
+**Decided 2026-12-04 (item 2):** latest login wins, students only.
 
 1. **Admin early-close** (`voting -> closed/archived` before `ends_at`):
    (a) block until `ends_at` passes (database time); (b) only the founding admin may stop early, with an audit row; (c) leave as is. **Recommendation: (b)** (needs a small migration and an audit table).
@@ -456,7 +463,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 - Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
 - Keep `LU_RATE_LIMIT_ENABLED` unset or `true` in production.
 - Run the production smoke test, extended to the student and voting flow.
-- Independent security review of `ballot_crypto.py`; decide the admin early-close question.
+- Independent security review of `ballot_crypto.py`.
 
 ---
 
@@ -465,7 +472,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 Exact commands are in DEVELOPMENT.md. In outline:
 
 1. Work in Android + Termux; enter Ubuntu via proot-distro. Run git in Termux, and python/pytest/alembic in Ubuntu with the venv active.
-2. Run the full test suite (not just new tests) and confirm it matches the count above (191).
+2. Run the full test suite (not just new tests) and confirm it matches the count above (208).
 3. Run the production-safe smoke test after any schema or auth change.
 4. Check `alembic current` / `alembic history` against the migration chain above (production is behind the test DB on purpose until deploy).
 5. Work from main, commit atomically, push to origin/main.
@@ -494,12 +501,8 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 
 ## NEXT (in order)
 
-1. Answer the open decisions: admin early-close, one session per account.
-2. Implement the chosen early-close rule (migration drafted for review first).
-3. One session per account (session id in the access token).
-4. Security headers and least-privilege DB role.
-5. Trustee ceremony and counting scripts.
-6. TOTP 2FA, then deploy prep.
-
-
-
+1. New-login email for students.
+2. Security headers and least-privilege DB role.
+3. Find a security reviewer; settle limitation 27 and review ballot_crypto.py.
+4. Trustee ceremony and counting scripts.
+5. TOTP 2FA, then deploy prep and the extended smoke test.
