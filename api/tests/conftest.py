@@ -49,6 +49,7 @@ _APP_TABLES = [
     "election_positions",
     "elections",
     "universities",
+    "rate_limit_hits",
 ]
 
 
@@ -228,3 +229,8 @@ def client(test_engine):
 @pytest.fixture(autouse=True)
 def id_hash_secret(monkeypatch):
     monkeypatch.setattr(settings, "LU_ID_HASH_SECRET", "test-only-" + "x" * 40)
+
+
+@pytest.fixture(autouse=True)
+def _rate_limit_off_by_default(monkeypatch):
+    monkeypatch.setenv("LU_RATE_LIMIT_ENABLED", "false")

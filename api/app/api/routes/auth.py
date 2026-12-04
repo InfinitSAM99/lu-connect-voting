@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from app.services.rate_limit_service import rate_limit
 from sqlalchemy.orm import Session
 
 from app.api.database import get_db
@@ -94,6 +95,7 @@ def _http_from_auth_error(exc: auth_service.AuthError) -> HTTPException:
 
 @router.post(
     "/consume-code",
+    dependencies=[Depends(rate_limit("admin_consume_code", 5, 600))],
     response_model=ConsumeCodeResponse,
     summary="Exchange a one-time code for access + refresh tokens",
     description=(
@@ -130,6 +132,7 @@ def consume_code_route(
 
 @router.post(
     "/refresh",
+    dependencies=[Depends(rate_limit("refresh", 30, 60))],
     response_model=TokenRefreshResponse,
     summary="Exchange a refresh token for a new access token",
     description=(

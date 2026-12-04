@@ -28,6 +28,7 @@ from app.schemas.auth import (
     StudentLoginResponse,
 )
 from app.services import student_auth_service
+from app.services.rate_limit_service import rate_limit
 from app.services.email_service import (
     EmailDeliveryError,
     send_student_magic_link,
@@ -40,6 +41,7 @@ router = APIRouter(prefix="/auth/student", tags=["student-auth"])
 
 @router.post(
     "/activate",
+    dependencies=[Depends(rate_limit("student_activate", 10, 60))],
     response_model=StudentActivateResponse,
     summary="Activate a student account via magic link token",
     description=(
@@ -100,6 +102,7 @@ _LOGIN_MESSAGE = (
 
 @router.post(
     "/login",
+    dependencies=[Depends(rate_limit("student_login", 5, 600))],
     response_model=StudentLoginResponse,
     summary="Request a new login link",
     description=(
