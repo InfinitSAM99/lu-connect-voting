@@ -29,3 +29,6 @@ __all__ = [
     "UniversityApiKey",
     "StudentAuthToken",
 ]
+
+from app.models.voting import ElectionKey, VoterParticipation, Ballot
+__all__ += ["ElectionKey", "VoterParticipation", "Ballot"]
