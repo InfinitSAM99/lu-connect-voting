@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (after resend-activation)
+**Last updated:** 2026-12-04 (after the full green test run, 191 passed)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -11,23 +11,26 @@ This file is the single source of truth for what has been built, what was decide
 ## Current State (as of 2026-12-04)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`.
-- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb), revision `5dbf6ead3d27`.
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Four newer migrations are NOT applied** (see "Before deploy").
+- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `e5b9c3d7f2a8`.
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** single `main` branch, all work pushed.
 - **Runtime environment:** Android + Termux + `proot-distro` Ubuntu, Python 3.12, venv at `api/.venv`.
-- **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), Render (deploy target).
+- **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
-- **Test DB:** 11 tables; all constraints, indexes and triggers verified at revision `5dbf6ead3d27` on 2026-12-04.
-- **Production DB:** at revision `5dbf6ead3d27` per `alembic current`; constraint-level re-inspection was not performed this session.
+- **Full suite:** 191 passed on 2026-12-04 (about 33 min, Termux to Neon). The run that found 5 failures was followed by a fix and a rerun of the two affected files (14 passed); the failures were old test helpers inserting positions after the freeze, not product bugs.
+- **Test DB:** migrations applied through head by the test suite.
+- **Production DB:** at `5dbf6ead3d27`; constraint-level re-inspection not performed. None of the M6 schema is on production yet.
 
 ### Database Schema
 
-**11 tables** (10 application tables + `alembic_version`):
-`universities`, `elections`, `election_positions`, `candidates`, `university_members`, `admin_invitation_codes`, `admin_sessions`, `university_api_keys`, `student_import_batches`, `student_auth_tokens`, `alembic_version`.
+**15 tables** (14 application tables + `alembic_version`):
+`universities`, `elections`, `election_positions`, `candidates`, `university_members`, `admin_invitation_codes`, `admin_sessions`, `university_api_keys`, `student_import_batches`, `student_auth_tokens`, `election_keys`, `voter_participation`, `ballots`, `rate_limit_hits`, `alembic_version`.
 
-**Migration chain** (linear, head = `5dbf6ead3d27`):
+(Production currently has the first 10 plus `alembic_version` = 11 tables.)
+
+**Migration chain** (linear, head = `e5b9c3d7f2a8`):
 
 ```
 <base>
@@ -35,130 +38,117 @@ This file is the single source of truth for what has been built, what was decide
   -> a2605fff22ff  create membership tables
   -> 7567fe78e6ac  add 15 admin limit trigger
   -> 8a5880b2fa5d  add student imports api keys and id_number update
-  -> 5dbf6ead3d27  add student auth tokens
+  -> 5dbf6ead3d27  add student auth tokens            <- PRODUCTION IS HERE
+  -> b7c1e4a9d2f0  add voting tables                  (not on production)
+  -> c2d9f6a1b8e3  key test and date lock             (not on production)
+  -> d4a8b2c6e1f7  add rate_limit_hits                (not on production)
+  -> e5b9c3d7f2a8  lock positions and candidates      (not on production)
 ```
 
 #### universities
-- id (UUID PK), name, slug (unique), country, created_at.
-- Multi-tenant root.
+- id (UUID PK), name, slug (unique), country, created_at. Multi-tenant root.
 
 #### elections
 - id, university_id FK -> universities.id ON DELETE RESTRICT.
-- name, description, status (String(20), CHECK in: draft/nominations/scheduled/voting/closed/certified/archived).
+- name, description, status (CHECK: draft/nominations/scheduled/voting/closed/certified/archived).
 - starts_at, ends_at — both nullable; CHECK `ends_at IS NULL OR starts_at IS NULL OR ends_at > starts_at`.
 - created_at.
 
 #### election_positions
-- id, election_id FK -> elections.id ON DELETE RESTRICT.
+- id, election_id FK ON DELETE RESTRICT.
 - title, description, display_order, candidate_slots (default 20), is_required, created_at.
-- UNIQUE (election_id, title) as `uq_position_title_per_election`.
-- CHECK display_order > 0, candidate_slots >= 1.
+- UNIQUE (election_id, title) `uq_position_title_per_election`. CHECK display_order > 0, candidate_slots >= 1.
 
 #### candidates
 - id, position_id FK -> election_positions.id ON DELETE RESTRICT.
-- candidate_number, full_name, manifesto, photo_url.
-- status (CHECK in: pending/approved/rejected/withdrawn), created_at.
-- UNIQUE (position_id, candidate_number) as `uq_candidate_number_per_position`.
-- CHECK candidate_number > 0.
+- candidate_number, full_name, manifesto, photo_url, status (pending/approved/rejected/withdrawn), created_at.
+- UNIQUE (position_id, candidate_number). CHECK candidate_number > 0.
 
 #### university_members
-- id, university_id FK -> universities.id ON DELETE RESTRICT.
-- email, full_name, role (CHECK: admin/student), status (CHECK: pending/active/revoked), is_founding_admin.
-- Student-only fields (nullable, enforced by CHECK): id_number_hash (hashed, plaintext never stored), admission_number, course, profile_picture_url.
+- id, university_id FK RESTRICT; email, full_name, role (admin/student), status (pending/active/revoked), is_founding_admin.
+- Student-only fields: id_number_hash (keyed HMAC, plaintext never stored), admission_number, course, profile_picture_url.
 - created_at, updated_at.
-- Constraints:
-  - `uq_member_university_email` UNIQUE (university_id, email).
-  - `uq_member_university_admission_number` UNIQUE partial (university_id, admission_number) WHERE admission_number IS NOT NULL.
-  - `uq_member_university_id_number_hash` UNIQUE partial (university_id, id_number_hash) WHERE id_number_hash IS NOT NULL.
-  - `uq_member_university_founding_admin` UNIQUE partial (university_id) WHERE is_founding_admin = true.
-  - `ck_member_role`, `ck_member_status`, `ck_member_founding_admin_is_admin`, `ck_member_student_fields_only_for_students`, `ck_member_student_admission_required`.
+- Constraints: `uq_member_university_email`, partial uniques on admission_number, id_number_hash and founding admin, plus role/status/student-field CHECKs.
 
 #### admin_invitation_codes
-- id, member_id FK -> university_members.id ON DELETE CASCADE.
-- code_hash (Argon2id of raw code), expires_at, consumed_at, created_at.
-- CHECK expires_at > created_at (`ck_code_expiry_after_creation`).
-- Index `ix_code_member_unconsumed` on (member_id, consumed_at).
+- id, member_id FK CASCADE; code_hash (Argon2id), expires_at, consumed_at, created_at. CHECK expires_at > created_at.
 
 #### admin_sessions
-- id, member_id FK -> university_members.id ON DELETE CASCADE.
-- token_hash (unique, Argon2id of prefixed refresh token), device_label, created_at, last_used_at, expires_at.
-- CHECK expires_at > created_at (`ck_session_expiry_after_creation`).
-- Index `ix_session_member_expires` on (member_id, expires_at).
-- Also used for student refresh tokens (the student magic-link flow reuses this table).
+- id, member_id FK CASCADE; token_hash (unique, Argon2id of refresh token), device_label, created_at, last_used_at, expires_at.
+- Also used for student refresh tokens.
 
-#### university_api_keys (added 8a5880b2fa5d)
-- id, university_id FK -> universities.id ON DELETE RESTRICT.
-- name, key_hash, created_at, revoked_at.
-- Index `ix_university_api_keys_university_id`.
+#### university_api_keys, student_import_batches
+- As before (added 8a5880b2fa5d). No index on `student_import_batches.uploaded_by` (limitation 13).
 
-#### student_import_batches (added 8a5880b2fa5d)
-- id, university_id FK -> universities.id ON DELETE RESTRICT.
-- uploaded_by FK -> university_members.id ON DELETE RESTRICT.
-- filename, total_rows, success_count, error_count, created_at.
-- Index `ix_student_import_batches_university_id`. No index on uploaded_by alone (known limitation 13).
+#### student_auth_tokens (5dbf6ead3d27)
+- id, member_id FK CASCADE; token_hash (Argon2id), purpose (activation/login), expires_at, consumed_at, created_at.
+- Tokens carry their row id, so consumption does one Argon2 check (limitation 17 fixed).
 
-#### student_auth_tokens (added 5dbf6ead3d27)
-- id, member_id FK -> university_members.id ON DELETE CASCADE.
-- token_hash (Argon2id), purpose (CHECK: activation/login), expires_at, consumed_at, created_at.
-- CHECK expires_at > created_at (`ck_student_token_expiry`).
-- Index `ix_student_token_member_purpose` on (member_id, purpose).
+#### election_keys (b7c1e4a9d2f0, test_hash added in c2d9f6a1b8e3)
+- election_id (PK, FK RESTRICT), public_key (base64 X25519, 32 bytes), fingerprint (sha256 of raw key), tested_at, test_hash.
+- The private key never reaches the server. Trustees hold it (design below).
 
-### Database Trigger
+#### voter_participation (b7c1e4a9d2f0)
+- PK (election_id, member_id), both FK RESTRICT. Records THAT a student voted, never WHAT. The primary key is the double-vote guard.
 
-`trg_enforce_university_admin_limit` (BEFORE INSERT OR UPDATE OF role, status, university_id ON university_members)
-- Enforces a 15-admin cap per university.
-- Uses `pg_advisory_xact_lock(hashtext(university_id::text))` to serialize concurrent admin inserts per university (race-safe).
-- Counts only role='admin' AND status IN ('pending','active'); revoked admins do not occupy a seat.
-- Raises ERRCODE 23514 on violation.
-- Created by migration 7567fe78e6ac. Verified present on the test DB.
+#### ballots (b7c1e4a9d2f0)
+- id, election_id FK RESTRICT (indexed), ciphertext (bytea), receipt_hash (sha256 of receipt, unique).
+- No voter and no timestamp, on purpose.
+
+#### rate_limit_hits (d4a8b2c6e1f7)
+- PK (scope, key_hash, window_start), hits (CHECK >= 1), index on window_start. Fixed-window counters using database time. Old rows are cleaned up opportunistically.
+
+### Database Triggers
+- `trg_enforce_university_admin_limit` (university_members): 15-admin cap with `pg_advisory_xact_lock`, race-safe; revoked admins free a seat.
+- `forbid_vote_change` (b7c1e4a9d2f0): blocks edits to the voting tables. (Confirm exactly which tables it is attached to when next reading that migration.)
+- `trg_election_keys_lock`: the election key cannot be inserted, changed or deleted once the election is `voting`, `closed`, `certified` or `archived`.
+- `trg_elections_lock` (`lock_election_dates`): once an election is in `voting` or later, dates and university cannot change and status cannot go back to draft/nominations/scheduled.
+- `trg_positions_lock` and `trg_candidates_lock` (e5b9c3d7f2a8): positions and candidates cannot be inserted, updated or deleted once the election is `scheduled` or later. They take `FOR SHARE` on the election row so a status change and a content write cannot interleave. Moving back to `nominations` unlocks (the state machine allows it from `scheduled`).
 
 ### API Endpoints
 
-All error responses use structured `{"error": "...", "message": "..."}` bodies.
+All error responses use structured `{"error": "...", "message": "..."}` bodies (inside FastAPI's `detail`).
 
 **Authentication (/auth)**
 
-| Endpoint | Auth | Purpose |
-|---|---|---|
-| POST /auth/consume-code | public | exchange one-time code for tokens |
-| POST /auth/refresh | public | exchange refresh token for new access token |
-| POST /auth/issue-code | bearer (founding admin) | invite a sub-admin |
-| POST /auth/revoke-all | bearer (founding admin) | revoke another admin |
+| Endpoint | Auth | Purpose | Rate limit (per IP) |
+|---|---|---|---|
+| POST /auth/consume-code | public | exchange one-time code for tokens | 5 / 10 min |
+| POST /auth/refresh | public | refresh token -> new access token | 30 / min |
+| POST /auth/issue-code | bearer (founding admin) | invite a sub-admin | — |
+| POST /auth/revoke-all | bearer (founding admin) | revoke another admin | — |
 
 **Student authentication (/auth/student)**
 
-| Endpoint | Auth | Purpose |
-|---|---|---|
-| POST /auth/student/activate | public (magic-link token) | consume an activation or login token, mint JWTs; activation flips pending -> active |
-| POST /auth/student/login | public | request a new login link by `{email, university_slug}`; always the same 200 response; link only sent to an active student; 60 s cooldown |
+| Endpoint | Auth | Purpose | Rate limit (per IP) |
+|---|---|---|---|
+| POST /auth/student/activate | public (magic-link token) | consume activation or login token, mint JWTs | 10 / min |
+| POST /auth/student/login | public | request a login link by `{email, university_slug}`; same 200 on every path; 60 s cooldown per student | 5 / 10 min |
 
 **Student management (/students)**
-
-| Endpoint | Auth | Purpose |
-|---|---|---|
-| POST /students/import | bearer (admin) | upload CSV, create pending students, queue activation emails after commit, return summary (+ plaintext tokens in dev mode only) |
-| POST /students/{member_id}/resend-activation | bearer (admin) | new activation token and email for a pending student of own university; 404, 409 not_pending, 502 email_failed |
-| GET /students/me | bearer (student) | the caller's own profile (never includes id_number_hash) |
-| PATCH /students/me | bearer (student) | update `course` and/or `profile_picture_url` only; other fields 422, empty body 400 |
+- POST /students/import (admin), POST /students/{member_id}/resend-activation (admin), GET and PATCH /students/me (student; only `course` and `profile_picture_url` editable).
 
 **Elections (/elections)**
-
-| Endpoint | Auth | Purpose |
-|---|---|---|
-| POST /elections | bearer (admin) | create election |
-| GET /elections | bearer (admin) | list elections for caller's university |
-| GET /elections/{id} | bearer (admin) | election detail with positions |
-| POST /elections/{id}/positions | bearer (admin) | add position to draft election |
-| PATCH /elections/{id}/status | bearer (admin) | transition status |
+- POST /elections, GET /elections, GET /elections/{id}, POST /elections/{id}/positions, PATCH /elections/{id}/status (all admin).
+- Election key (admin): PUT /elections/{id}/key (upload public key), POST /elections/{id}/key/challenge (sealed test message), POST /elections/{id}/key/verify (trustee answer unlocks the key for opening).
 
 **Candidates (/candidates)**
+- Add, list, transition status and delete (admin, tenant-scoped, only while the election is draft or nominations).
+
+**Voting**
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
-| POST /candidates/elections/{eid}/positions/{pid} | bearer (admin) | add candidate |
-| GET /candidates/elections/{eid}/positions/{pid} | bearer (admin) | list candidates |
-| PATCH /candidates/elections/{eid}/positions/{pid}/{cid}/status | bearer (admin) | transition candidate status |
-| DELETE /candidates/elections/{eid}/positions/{pid}/{cid} | bearer (admin) | delete pending/rejected candidate |
+| POST /elections/{id}/vote | bearer (student) | cast one encrypted ballot; body `{"choices": {position_id: candidate_id}}`; returns a receipt shown once. 201, or 409 already_voted / voting_not_open / voting_not_ready, 422 invalid_ballot, 404 other university |
+
+**Observer (public, rate limited)**
+
+| Endpoint | Purpose | Rate limit (per IP) |
+|---|---|---|
+| POST /elections/{id}/receipts/check | `{found: true/false}` for a receipt in that election | 10 / min |
+| GET /elections/{id}/observer | fingerprint, every ballot hash, ballot and participation counts, key fingerprint; only after `closed`/`certified`, or `archived` once `ends_at` has passed (database time) | 30 / min |
+
+Observer fingerprint algorithm (`lu-observer-v1`): leaf = sha256(ciphertext) hex; sort leaves ascending; fingerprint = sha256("lu-observer-v1\n" + election_id + "\n" + count + "\n" + leaves joined by "\n"). Order-independent, so insertion order cannot leak.
 
 ### State Machines
 
@@ -174,63 +164,57 @@ certified   -> archived
 archived    -> (terminal)
 ```
 
-Guard: ->scheduled and ->voting require both starts_at and ends_at set.
+Guards:
+- ->scheduled and ->voting require both starts_at and ends_at.
+- ->voting requires a TESTED election key and at least one approved candidate in every position (`_require_ready_for_voting`). This closes former limitation 9.
+- Positions and candidates are frozen from `scheduled` onward, in both the app and the database.
 
-Candidate status (`candidate_service.VALID_CANDIDATE_TRANSITIONS`):
-
-```
-pending   -> approved | rejected
-approved  -> withdrawn
-rejected  -> (terminal)
-withdrawn -> (terminal)
-```
-
-Guard: candidate mutations are only allowed while the election is draft or nominations (`MUTABLE_ELECTION_STATES`).
+Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rejected and withdrawn are terminal. Mutations only while the election is draft or nominations (`MUTABLE_ELECTION_STATES`), now also enforced by DB triggers.
 
 ### Cryptographic Design
 
-- Hashing: Argon2id (m=19456, t=2, p=1 — OWASP 2024 parameters).
-- JWT: RS256, iss=lu-infinit, aud=lu-connect-voting-admin.
-- Access token TTL: 15 min. Refresh token TTL: 30 days (rolling on use).
-- Admin OTP (sub-admin): 10 min TTL, single-use, format LU-XXXX-XXXX.
-- Admin OTP (founding): 30 min TTL, single-use.
-- Student activation token: 7-day TTL, single-use, prefix `lu_activate_`; emailed to each student after a CSV import.
-- Student login token: 30-min TTL, single-use, requested through POST /auth/student/login (60 s cooldown per student). Uses the same generator and `lu_activate_` prefix as activation tokens. Consumed at /auth/student/activate, row-locked so it cannot be used twice concurrently.
-- Refresh token format: `lu_rt_<43-char-urlsafe>`.
-- Keys: RS256 PEM in `.env` as `LU_JWT_PRIVATE_KEY_PEM` / `LU_JWT_PUBLIC_KEY_PEM`.
-- Audience sharing: admin and student tokens share one audience. Role is the only discriminator, checked at the dependency layer (`get_current_member` requires role='admin').
-- Rotation: generate a new keypair, deploy alongside the old, wait 15 min, remove the old.
+**Accounts and tokens**
+- Hashing: Argon2id (m=19456, t=2, p=1 — OWASP 2024).
+- JWT: RS256, iss=lu-infinit, aud=lu-connect-voting-admin. Access 15 min; refresh 30 days rolling.
+- Admin OTP (sub-admin): 10 min, single-use, `LU-XXXX-XXXX`. Founding OTP: 30 min.
+- Student activation token: 7 days, single-use, `lu_activate_` prefix, carries its row id. Student login token: 30 min, same format, row-locked on use.
+- Refresh token format `lu_rt_<43-char-urlsafe>`.
+- Student ID numbers: keyed HMAC (`LU_ID_HASH_SECRET`), so duplicates are detectable.
+- Admin and student tokens share one audience; the DB row's role is the discriminator.
+- Key rotation: new keypair, deploy alongside the old, wait 15 min, remove the old.
+
+**Ballots (`app/core/ballot_crypto.py` — NEEDS INDEPENDENT SECURITY REVIEW)**
+- Sealed box: ephemeral X25519 + HKDF-SHA256 (info binds the scheme name, ephemeral and recipient public keys) + AES-256-GCM. Output: ephemeral public key (32) | nonce (12) | ciphertext.
+- Ballot plaintext: JSON map `position_id -> candidate_id` (null for a skipped optional position), length-prefixed and zero-padded to a multiple of 1024 bytes sized by the number of positions, so ciphertext length does not reveal skips.
+- Receipt: `LU-` + 128 random bits (urlsafe). Only its sha256 is stored.
+- Vote transaction: election row locked `FOR SHARE` (an admin status change waits for in-flight votes); status AND database time must both say voting is open; key must be tested; every required position needs an approved candidate of that position; participation insert (`ON CONFLICT DO NOTHING ... RETURNING`) and ballot insert happen in one transaction. A failed ballot does not burn the vote.
+
+### Approved Voting Design
+- New key per election; 3 outside trustees, any 2 can open; the platform owner holds no key.
+- Offline key ceremony; trustees check the key fingerprint before voting.
+- Encrypted ballots, receipts, observer fingerprints, hard close at `ends_at`.
+- Eligibility: own university only, all positions in the election.
+- Optional positions may be skipped; required positions may not.
+- Trustees should sign the observer fingerprint at close (ceremony scripts, not built).
 
 ### Test Coverage
 
-**Last full-suite run: 149 passed** (2026-12-04, about 19.5 min, Termux to Neon).
+**Last full-suite run: 191 passed** (2026-12-04).
 
-| File | Tests |
-|---|---|
-| test_security.py | 22 |
-| test_auth_edge_cases.py | 20 |
-| test_auth_endpoints.py | 17 |
-| test_student_profile.py | 17 |
-| test_candidates.py | 15 |
-| test_elections.py | 11 |
-| test_otp_lifecycle.py | 11 |
-| test_student_login.py | 11 |
-| test_resend_activation.py | 10 |
-| test_student_import.py | 9 |
-| test_m3_hardening.py | 4 |
-| test_import_emails.py | 2 |
+New this session: test_voting.py (16, including a concurrent double-vote test and decrypting a stored ballot), test_observer.py (7), test_rate_limit.py (3), test_content_lock.py (4), plus the election-key and voting-guard tests added in M6 step 2. Earlier files unchanged: test_security, test_auth_edge_cases, test_auth_endpoints, test_student_profile, test_candidates, test_elections, test_otp_lifecycle, test_student_login, test_resend_activation, test_student_import, test_m3_hardening, test_import_emails.
 
-**Coverage** (pytest-cov, one run at 119 tests; the tool is installed in the venv but deliberately not in requirements.txt): 88% overall. The lowest files at that time were email_service.py (43%, since covered by test_auth_edge_cases.py), database wiring, and unhappy-path error branches in the M2/M4/M5 routes.
+Test-suite notes:
+- Rate limiting is switched off by default in tests (`LU_RATE_LIMIT_ENABLED=false`, autouse fixture); the rate-limit tests turn it on.
+- Because content is frozen from `scheduled`, test helpers must seed positions and candidates while the election is draft/nominations and then move it forward.
+- `pool_pre_ping` is on for the test engine (Neon connections drop sometimes).
+- Starlette prints a harmless `httpx` deprecation warning.
 
-**Mutation check** (deliberately breaking one line at a time to see whether tests fail): 7 of 8 mutations were caught. The survivor changed the login route's status filter; it is a redundant guard, since `issue_login_token` also refuses non-active students and has its own service-level tests.
+**Coverage** (one older run at 119 tests): 88%. Re-measure after M6. **Mutation check** (older): 7 of 8 mutations caught.
 
 ### End-to-End Verified on Production
+`api/scripts/smoke_test_production.py` creates a throwaway university and founding admin, exercises the auth flow, and cleans up. It predates the student and voting flows and does not cover them. Extend it before the first real election.
 
-`api/scripts/smoke_test_production.py` creates a throwaway university and founding admin, exercises the full auth flow, and cleans up. Last recorded run: all 8 steps passed, cleanup succeeded. It predates the student flow and does not cover it.
-
-### Repository layout
-
-Based on the last recorded layout plus files known to exist since; confirm with `tree` and correct if it has drifted.
+### Repository layout (confirm with `tree`)
 
 ```
 lu-connect-voting/
@@ -240,18 +224,20 @@ lu-connect-voting/
   api/
     app/
       main.py                    app + router registration
-      core/                      config.py, database.py, security.py
-      models/                    base.py, election.py, membership.py (+ student auth/import models)
-      schemas/                   auth.py, candidate.py, election.py, student.py, student_profile.py
-      services/                  email, auth, election, candidate,
-                                 student_auth_service, student_import_service
+      core/                      config, database, security, ballot_crypto
+      models/                    base, election, membership, student_auth, integration, voting
+      schemas/                   auth, candidate, election, student, student_profile
+      services/                  email, auth, election, candidate, student_auth,
+                                 student_import, election_key, ballot, ballot_audit,
+                                 rate_limit
       api/
         database.py              get_db
-        deps.py                  get_current_member, require_admin, CurrentMember
-        routes/                  auth, students, student_auth, student_me, elections, candidates
-    migrations/versions/         5 migrations (see chain above)
+        deps.py                  get_current_member, get_current_student, require_admin
+        routes/                  auth, students, student_auth, student_me, elections,
+                                 candidates, voting, observer
+    migrations/versions/         9 migrations (chain above)
     scripts/smoke_test_production.py
-    tests/                       conftest.py + 12 test files
+    tests/                       conftest.py + test files
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
   database/   SQL / seed assets
   docs/       design notes
@@ -264,177 +250,208 @@ lu-connect-voting/
 ## Milestones
 
 ### Milestone 1a — Election Foundation ✅ Complete
-- 4 tables: universities, elections, election_positions, candidates.
-- All FKs use ON DELETE RESTRICT to protect election history.
-- Migration 422a2288dc21 applied to production.
-- Verified: 3 RESTRICT FKs + constraints + indexes on a real DB.
+4 tables with ON DELETE RESTRICT everywhere to protect election history.
 
 ### Milestone 1b — Membership + 15-Admin Cap ✅ Complete
-- 3 tables: university_members, admin_invitation_codes, admin_sessions.
-- Unique indexes enforcing: one email per university, one id_number_hash per university, one admission_number per university, one founding admin per university.
-- DB trigger with advisory lock: 15-admin cap, race-safe.
-- Migrations a2605fff22ff + 7567fe78e6ac applied to production.
-- Verified: 15 admins pass, 16th blocked, cross-university independence, revoke frees a seat, second founding admin blocked, duplicate student id_number blocked.
+3 membership tables, unique indexes, race-safe 15-admin trigger.
 
 ### Milestone 1c — RLS Hardening ⬜ Deferred
-- PostgreSQL Row-Level Security as a defense-in-depth layer.
-- Deferred deliberately until the app layer (including M6) is stable.
+Row-Level Security as defense in depth, after the app layer is stable.
 
 ### Milestone 2 — Authentication ✅ Complete
-- Cryptographic core: Argon2id, RS256 JWT, OTP/refresh token generators.
-- Email service (Resend) with dev-mode fallback.
-- 4 auth endpoints, all error-mapped.
-- `get_current_member` dependency with a status check on every request.
-- 50 tests at milestone close.
-- 4 production bugs caught by tests (see "Bugs Found").
-- Real RS256 keypair generated, keyed into `.env`.
-- Production smoke test verified end-to-end.
+Argon2id, RS256 JWT, OTP and refresh tokens, Resend email, 4 auth endpoints, status check on every request.
 
 ### Milestone 3 — Student Import + Profiles ✅ Complete
-
-Student auth design: CSV import + magic-link activation (chosen over OCR + secondary factor).
-
-**Built:**
-- **CSV import** (`POST /students/import`): header and row validation, id_number hashing, per-row error reporting, batch recording. Each row inserts inside a savepoint, so one bad row never discards earlier good rows. Duplicate checks are case-insensitive on email.
-- **Activation emails:** queued after the import commits and sent in the background; one failed email does not fail the rest. With no Resend key (dev mode) tokens are returned in the response instead.
-- **Magic-link consumption** (`POST /auth/student/activate`): accepts activation and login tokens. The token row is locked while consumed. Pending students cannot use login tokens.
-- **Login link request** (`POST /auth/student/login`): body `{email, university_slug}`; same 200 response on every path; link only emailed to an active student; 60 s cooldown; if the email fails the token is discarded.
-- **`get_current_student`** dependency (shared `_authenticate` helper with the admin dependency; role read from the DB row).
-- **Profile endpoints** (`GET`/`PATCH /students/me`): only `course` and `profile_picture_url` are editable; picture must be an https URL of at most 500 characters; any other field is rejected with 422.
-- **Email:** `send_student_magic_link`; setting `LU_STUDENT_LINK_BASE_URL` (if empty, the email shows the raw token).
-- **54 tests added** across five files (see Test Coverage).
-
-**Deliberately not built:**
-- Profile picture upload (needs file storage; URL only for now).
-
-**Carried forward:** limitations 16, 17, 18 and 20.
-
-**Added after close:** admin resend-activation endpoint (commit 2395191, closes limitation 19).
+CSV import with savepoints per row, magic-link activation and login, student profile endpoints, admin resend-activation. Limitations 16, 17 and 19 since fixed.
 
 ### Milestone 4 — Election Management APIs ✅ Complete
-- CRUD for elections and positions.
-- Status state machine with valid transitions, backend-validated.
-- Date validation, UTC storage.
-- Routes own the transaction boundary (fix for the FastAPI 0.165 `get_db` bug).
-- 11 tests.
+CRUD, backend-validated state machine, UTC storage, routes own the transaction.
 
 ### Milestone 5 — Candidate Management ✅ Complete
-- Service (add/list/update-status/delete) and admin-only, tenant-scoped routes; router registered in main.py.
-- Registration, approval, rejection, withdrawal.
-- Candidate list frozen once voting opens (enforced via `MUTABLE_ELECTION_STATES = {"draft", "nominations"}`).
-- 15 tests. Commit 6147f33 pushed.
+Add, approve, reject, withdraw, delete; frozen once voting is near.
 
-### Milestone 6 — Secure Voting Engine ⬜ Planned, Not Started
+### Milestone 6 — Secure Voting Engine 🟨 About 85% (API side done)
 
-Scope (pending final approval at M6 planning):
-- Eligibility verification: student is active, election is in voting, within the date window.
-- Anonymous ballot casting: ballot rows decoupled from voter identity.
-- Duplicate-vote prevention: token consumption + UNIQUE constraint, race-safe.
-- No cryptographic ballot secrecy in M6 (ElectionGuard / homomorphic encryption deferred; see Decision Log).
+**Built and pushed**
+- Voting tables (election_keys, voter_participation, ballots), election key upload and test challenge, opening guard, date lock.
+- Postgres-backed rate limiting on 4 auth routes and 2 observer routes.
+- Cast encrypted vote endpoint with race-safe double-vote guard.
+- DB freeze triggers for positions and candidates.
+- Receipt check and public observer report.
+- Full suite green (191).
 
-Dependencies identified:
-- `get_current_student` exists (added in M3, in `api/app/api/deps.py`); M6 routes can use it directly.
-- New tables required: voter_tokens, votes. Not yet designed at migration level.
-
-**Decision Log (pending, deferred to M6 planning):**
-1. Crypto option: plaintext votes with anonymous voter tokens (fastest, no cryptographic secrecy) vs ElectionGuard homomorphic (correct, large effort) vs encrypt-at-rest only. Recommendation on file: plaintext + anonymous tokens, ElectionGuard explicitly deferred.
-2. Eligibility scope: all positions in the election vs position-specific eligibility (year/faculty). Recommendation on file: all positions.
-3. Freeze list: explicit immutable candidate snapshot at voting-open vs current status-gating. Recommendation on file: status-gating is enough for M6; snapshot moves to M7 with the audit trail.
-4. Pre-flight on the ->voting transition: add a candidate-existence check to `election_service.update_election_status` (changes M5 behavior) vs leave and document. Recommendation on file: add the check.
+**Remaining**
+1. Decide admin early-close (see Open Decisions).
+2. Trustee ceremony and counting scripts (key generation, 2-of-3 splitting, decrypt and tally, trustees sign the observer fingerprint). Key-splitting tool to be chosen with a security reviewer.
+3. Independent review of `ballot_crypto.py`.
+4. Deploy prep (see "Before deploy").
+5. Extend the production smoke test to the student and voting flow.
 
 ### Milestone 7 — Results & Auditing ⬜ Not Started
-- Secure tallying, verification, audit trail, certification.
+Secure tallying, verification, append-only audit log table (DB triggers blocking edits and deletes), certification. Overlaps with the trustee counting scripts. Candidate snapshot at voting-open moves here.
 
 ### Milestone 8 — Mobile Apps ⬜ Not Started
-- React Native / Expo admin app and student app.
-- Old lu-voting project to be inspected for UI inspiration.
+Expo apps for student and admin, sharing a design system and one API client package. Design direction is recorded below. Needed backend gaps found so far: a student-facing election list, and a way for a student to see whether they have voted.
 
 ### Milestone 9 — LU INFINIT Owner Platform ⬜ Not Started
-- University registration by LU INFINIT, founding admin assignment, global scheduling, multi-university monitoring.
+Web dashboard first (tables, filters, big screens), mobile companion later.
+- University registry (register, suspend, rename, slug, plan).
+- Founding admin codes (replaces the "not yet built" mechanism).
+- Cross-university election health and scheduling WITHOUT access to ballots, keys or results.
+- Billing: plans, monthly/yearly prices per plan, per-university overrides, versioned prices, billing state `trial / active / grace / unpaid`, audit of price changes. See Parked Plans.
+- Own login with required 2FA and a separate token audience.
 
 ### Milestone 10 — Production Prep ⬜ Not Started
-- Security audits, load testing, backups, monitoring, rate limiting, incident response, legal/procedure review.
+Security audit and penetration test, load testing, backups with a tested restore, monitoring, refresh token rotation, proper IP+email rate limiting, an email queue, TOTP/passkey 2FA, least-privilege DB role, incident runbook, legal review.
 
 ---
 
 ## Bugs Found During Development (and fixed)
 
-All four were caught by tests before reaching users:
+**M2 (found by tests)**
+1. `_verify_otp_for_member` ordering was non-deterministic; now orders by expires_at DESC.
+2. `get_db` committed after the yield, which FastAPI 0.165 never runs; every write was lost. Routes now own commit/rollback.
+3. `revoke_all_sessions` could violate `ck_session_expiry_after_creation`; now `created_at + 1 microsecond`.
+4. `revoke-all` route broken by the same get_db issue.
 
-1. **auth_service._verify_otp_for_member non-deterministic ordering.** Ordered codes by created_at DESC, but two codes inserted in the same transaction share the same server-default created_at (Postgres now() is transaction-start), so the wrong code was sometimes picked. Fixed: order by expires_at DESC (the most recently issued code always has the furthest expiry).
-2. **api/database.py::get_db not committing under FastAPI 0.165.** It yielded and then called session.commit() after the yield. FastAPI 0.165 tears down yield dependencies via aclose(), which raises GeneratorExit at the yield point, so code after the yield never ran. Every write on every endpoint was silently discarded. Fixed: get_db only yields and closes; routes own the transaction boundary via explicit commit/rollback.
-3. **revoke_all_sessions invalid expiry.** Set expires_at = now(), which could violate ck_session_expiry_after_creation (requires expires_at > created_at) when now <= created_at (same-second revoke, clock skew). Fixed: expires_at = created_at + interval '1 microsecond' — always satisfies the constraint and is always in the past.
-4. **revoke-all route broken by dependency chain.** Same underlying get_db issue; fixed by the same change as bug 2.
+**Found by code review during M3-finish**
+5. Student import rollback discarded good rows (fixed with a savepoint per row).
+6. Case-variant duplicate emails (lowercase before the check).
+7. Pending student could consume a login token.
+8. Token reissue could violate `ck_student_token_expiry` under clock skew.
+9. Concurrent token use (fixed with a row lock; no concurrency test).
+10. Student auth dependency was never committed until 1bc06b6.
 
-**Found by code review during M3-finish** (fixed, with tests unless noted):
+**M6**
+11. **Double vote returned 201.** The first participation guard trusted `rowcount` after `ON CONFLICT DO NOTHING`; a second vote by the same student succeeded. Fixed by using `RETURNING` on the core table and treating "no row" as already voted; the concurrent double-vote test passes. The exact cause of the `rowcount` behavior was not confirmed.
+12. Five older tests failed after the freeze triggers because their helpers inserted positions into a `scheduled` election. Test setup was fixed; product code was correct.
 
-5. **Student import rollback discarded good rows.** `session.rollback()` inside the per-row loop wiped every earlier row while `success_count` and the token list still counted them. Fixed with a savepoint per row.
-6. **Case-variant duplicate emails.** The duplicate check compared the email as typed, but rows are stored lowercased, so `CAROL@x.org` after `carol@x.org` slipped through to the database constraint. Fixed by lowercasing before the check.
-7. **Pending student could consume a login token.** Fixed: login-purpose tokens are rejected for pending students.
-8. **Token reissue could violate `ck_student_token_expiry`.** Expiring old tokens set `expires_at` from the app clock, which can break `expires_at > created_at` under clock skew (same class as bug 3). Fixed: `created_at + 1 microsecond`. No test reproduces the skew itself.
-9. **Concurrent token use.** Two simultaneous requests with the same token could both succeed. Fixed with a row lock on the matched token. Not covered by a concurrency test.
-
-10. **Student auth dependency never committed.** `get_current_student` and `_authenticate` in deps.py existed only locally until commit 1bc06b6.
-
-The lesson: write tests before declaring a milestone complete, and check `git status` is clean.
+The lesson: write tests before declaring a milestone complete, run the FULL suite (the freeze broke tests in files we had not touched), and check `git status` is clean.
 
 ---
 
 ## Known Limitations (documented, not bugs)
 
-1. **Access token revocation gap:** access tokens remain valid up to 15 min after revocation. Mitigated by the dependencies checking status='active' on every request.
-2. **No refresh token rotation:** refresh tokens are not rotated on use. Deferred to M10 hardening.
-3. **No device-trust challenge:** new devices need no additional verification. Deferred to M10.
-4. **No audit log table:** auth and election actions go to stdout (Render logs are greppable). Full audit table is M7.
-5. **Same email at multiple universities (admins):** an email can exist at two universities, and `/auth/consume-code` looks up by email only, returning the earliest-created match. Students are not affected (their login takes `university_slug`). Fix for admins: add university_slug to the consume-code request.
-6. **No RLS yet:** tenant isolation is enforced at the app layer (auth dependencies + explicit WHERE clauses). RLS is M1c.
-9. **Election can open for voting with zero approved candidates:** `update_election_status` allows scheduled -> voting without checking candidate existence or approval status. Proposed fix is M6 decision 4.
-13. **No index on student_import_batches.uploaded_by:** only university_id is indexed, so "what did admin X import" is a table scan. Minor.
-14. **Audience sharing between admin and student JWTs:** both use `LU_JWT_AUDIENCE_ADMIN`. Role is the only discriminator, checked by the dependency layer. Correct today, but a third role would need an audience-per-role scheme.
-16. **ID number hash cannot detect duplicates:** `id_number_hash` is Argon2, which is salted, so the same ID number hashes differently each time and the unique index on (university_id, id_number_hash) can never fire for real data. The M1b verification of "duplicate student id_number blocked" should be re-checked. Fix: a keyed deterministic hash (HMAC with a server secret) for this column. Decide before M6.
-17. **Token consumption scans all unexpired tokens:** `consume_student_token` loads every unexpired, unconsumed student token and runs an Argon2 check on each. After a large import this is slow per click. Fix: put a lookup ID in the token format. Do before real-world use.
-18. **Login endpoint leaks timing; no rate limiting:** an existing account does an Argon2 hash and an email send, so its response is slower than an unknown one. The 60 s per-student cooldown is a stopgap, not rate limiting. Proper fix is M10.
-20. **Emails are sent from in-process background tasks:** a server restart loses queued emails and there is no retry or delivery tracking. Acceptable for now; revisit with a proper queue in M10.
+1. **Access token revocation gap:** valid up to 15 min after revocation; mitigated by the status check on every request.
+2. **No refresh token rotation:** deferred to M10 (add reuse detection).
+3. **No device-trust challenge and no session limit:** a second phone creates a second session; nothing signs the first out. Planned: latest login wins (see Open Decisions).
+4. **No audit log table:** actions go to stdout. Full audit table is M7.
+5. **Same email at multiple universities (admins):** `/auth/consume-code` looks up by email only. Fix: add university_slug to the request.
+6. **No RLS yet:** tenant isolation is app-layer. RLS is M1c.
+9. ~~Election can open with zero approved candidates~~ — fixed in M6 (opening guard).
+13. **No index on student_import_batches.uploaded_by.** Minor.
+14. **Admin and student JWTs share an audience.** A third role needs an audience-per-role scheme (LU INFINIT owner will need its own).
+16. ~~ID hash cannot detect duplicates~~ — fixed (HMAC with `LU_ID_HASH_SECRET`).
+17. ~~Token consumption scans all tokens~~ — fixed (token carries its row id; older links stop working).
+18. **Login timing leak.** Rate limiting added in M6; the timing difference between existing and unknown accounts remains. Proper fix is M10.
+20. **Emails sent from in-process background tasks:** lost on restart, no retry. Proper queue in M10.
+21. **Per-IP rate limits and shared campus Wi-Fi:** many students behind one IP can lock each other out (login is 5 per 10 min). Key on IP plus email, or loosen. Also needs `--proxy-headers` on Render so the limit sees the real client IP.
+22. **Insertion-order correlation:** someone with raw database access could match `voter_participation` rows to `ballots` by insertion order. Options: shuffled export for counting, or separate transactions.
+23. **Admins can still move `voting -> closed/archived` early.** See Open Decisions.
+24. **Observer fingerprint trusts the server** until trustees (and observers who record it at close) sign or store it.
+25. **`ballot_crypto.py` has had no independent review.** Non-negotiable before real elections.
+26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
 
-(Items 7, 8, 10, 11 and 12 from the previous list were fixed in M3-finish; numbers are kept so references stay valid. See "Found by code review" under Bugs. Items 15 and 19 were closed on 2026-12-04.)
+(Items 7, 8, 10, 11, 12, 15 and 19 were closed earlier; numbers are kept so references stay valid.)
 
 ---
 
 ## Important Decisions Recorded
 
 ### Technology
-- Backend: Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3.
-- Database: Neon PostgreSQL — one project per environment (prod + test), multi-tenant by university_id FK. No per-university databases.
-- Auth: custom (not Better Auth). PyJWT + RS256. Argon2id hashing.
-- Email: Resend.
-- Frontend (future): React Native / Expo.
-- Hosting: Render (backend) + Neon (database).
+- Backend: Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3. Neon PostgreSQL, one project per environment, multi-tenant by university_id. Custom auth (PyJWT + RS256, Argon2id). Resend email. Render hosting.
+- Frontend: React Native / Expo for mobile; LU INFINIT owner platform as a web dashboard.
+- LU Connect (the social app) rewrite: Python/FastAPI, not Node, to reuse auth, Neon and Render; add Node only if chat/calls need a realtime service. Migrate from Supabase in pieces (auth, then storage, then chat, then feeds), running side by side.
 
 ### Explicitly rejected
-- Supabase — Neon was chosen explicitly instead.
-- Better Auth — JavaScript-first, does not integrate cleanly with FastAPI.
-- Per-university databases — one shared DB, tenant-isolated by app layer and (eventually) RLS.
+- Supabase (for this project), Better Auth, per-university databases, Duo (cost per user, third-party dependency in login), SMS codes (cost, SIM-swap), Sign in with Google (not 2FA; students may lack Google accounts).
 
 ### Design choices
-- Admin tokens: "forever" replaced with a 30-day rolling refresh (security).
-- Founding admin self-revoke: blocked; must go through LU INFINIT (M9).
-- Founding admin codes: issued only by LU INFINIT, not by the founding admin. Mechanism not yet built (M9).
-- Admin 15-cap: enforced at DB trigger level with an advisory lock, not just in code.
-- Passwordless admin auth: email + OTP is the auth boundary, so email compromise means account compromise. Known limitation, documented.
-- Student auth: CSV import + magic-link activation, chosen over OCR + secondary factor. Implemented in M3, tests green.
-- Student refresh tokens reuse the admin_sessions table. A future "list admin sessions" UI must filter by member role.
-- Students may edit only `course` and `profile_picture_url`; name, email, admission number and ID stay admin-controlled via CSV import. Pictures are https URLs only; upload is deferred.
-- Student login is requested with `university_slug`, always returns the same response, and only emails active students.
-- Student magic links point at `LU_STUDENT_LINK_BASE_URL` once a frontend exists; until then emails carry the raw token.
+- Admin tokens: 30-day rolling refresh. Founding admin cannot self-revoke; goes through LU INFINIT (M9). Founding admin codes issued only by LU INFINIT.
+- Admin 15-cap enforced by DB trigger.
+- Student auth: CSV import + magic link. No self-registration.
+- Students may edit only `course` and `profile_picture_url`.
+- Rate limiting is Postgres-backed (database time, shared across instances) rather than in-memory.
+- Content freeze starts at `scheduled` (option (a)); an admin who needs a fix moves the election back to `nominations`.
+- Observer data is public only after the election closes, to avoid leaking turnout during voting.
+- The platform owner can never read ballots, hold election keys, or edit results.
 
 ### Security posture
-- Secrets live in `.env` (git-ignored) and Render env vars, never committed.
-- PEM keys are git-ignored via api/.gitignore.
-- LU_ prefix on all platform secrets.
-- All hashing uses Argon2id with OWASP 2024 parameters; all tokens use RS256.
-- No plaintext secrets logged in production mode.
-- Test suite refuses to run if TEST_DATABASE_URL == DATABASE_URL.
-- Production DB password rotated 2026-12-04 after an inadvertent terminal exposure. The new password is not recorded in any repo file.
+- Secrets in `.env` (git-ignored) and Render env vars; PEM keys git-ignored; LU_ prefix on platform secrets.
+- No plaintext secrets logged in production. Test suite refuses to run if TEST_DATABASE_URL == DATABASE_URL.
+- Production DB password rotated 2026-12-04 after an inadvertent terminal exposure; not recorded in any repo file.
+
+---
+
+## Open Decisions (need the owner's answer)
+
+1. **Admin early-close** (`voting -> closed/archived` before `ends_at`):
+   (a) block until `ends_at` passes (database time); (b) only the founding admin may stop early, with an audit row; (c) leave as is. **Recommendation: (b)** (needs a small migration and an audit table).
+2. **One session per account:** adopt "latest login wins": activation or login revokes the student's other sessions, the access token carries a session id that is checked on every request, and the old device gets an email. Not a substitute for the double-vote guard.
+3. **Key-splitting tool** for the trustee ceremony, chosen with a security reviewer.
+4. **Fonts for the apps:** keep the handwriting font for headings only, and a clean font (Inter or system) for ballots, receipts and results?
+
+---
+
+## Parked Plans (later, in rough order)
+
+### Security roadmap
+- Before deploy: HTTPS + HSTS, strict CORS, security headers, request size limits, API docs off in production, least-privilege DB role (no DDL; `ballots` insert/select only; migrations under a separate role), Neon backups with a tested restore, `pip-audit`, secret scanning, CI that runs tests, Sentry with no tokens/emails/ballots in logs, Cloudflare in front.
+- Accounts: refresh token rotation with reuse detection; TOTP 2FA (free, `pyotp`, recovery codes hashed) required for LU INFINIT and founding admins and before sub-admins open or close elections; optional for students; passkeys (`py_webauthn`) for LU INFINIT and founding admins; session list with revoke; sensitive actions need confirmation; server-side enforcement (403 until 2FA is set up).
+- Voting integrity: crypto review, trustee ceremony, decorrelate insertion order, audit log with append-only triggers.
+- Mobile: tokens in Keychain/Keystore, screenshot blocking on the ballot screen, server-enforced minimum app version, no secrets in the bundle.
+- Later: RLS (M1c), penetration test, load test, incident runbook, key rotation drills.
+
+### Premium plans and billing (M9)
+- Plans per university, monthly or yearly, prices set in LU INFINIT with per-university overrides; Kenyan payments via M-Pesa (Daraja) plus bank/invoice; first version can be manual "mark as paid".
+- Billing state `trial / active / grace / unpaid` stored in the database and enforced by the API at `->scheduled` and `->voting` transitions and at vote casting.
+- **Never lock an election already in `voting`.** Payment must be settled before `scheduled`; lapsed payment blocks new elections only. Grace period with warnings. Prices are versioned; every billing change is audited.
+- Admin app Premium page: monthly/yearly toggle with a "Save X%" tag, plan sections, current plan marked, recommended plan highlighted in green, billing status and invoice history. Unpaid universities can log in and view data but cannot open elections.
+
+### Face verification (optional per university)
+- Reference photo must be admin-controlled (CSV or registrar), not the student-editable profile picture.
+- Biometric data is sensitive under Kenya's Data Protection Act: explicit consent, impact assessment, possible ODPC registration; check with a lawyer first.
+- Needs liveness detection and a manual-approval fallback; store only pass/fail, no images, and keep it out of the vote transaction to protect ballot secrecy.
+- Rollout: at activation, then at voting-session start, then right before voting.
+
+---
+
+## Design Direction (M8 and LU INFINIT)
+
+**Palette** (pure black dominant, white for contrast, green sparingly)
+- Background `#000000`; surfaces `#0A0A0A` and `#141414`; borders `#262626`.
+- Text `#FFFFFF`, muted `#A3A3A3`. Green `#22C55E` (text on green `#000000`).
+- Light theme (optional): background `#FFFFFF`, text `#000000`, borders `#E5E5E5`, green `#15803D`.
+- Status: error `#EF4444` (red is for errors and destructive actions only), warning `#F59E0B`.
+- Green stays under about 10% of a screen: primary buttons, selected candidate, active tab, vote-confirmed state. Layers are separated by borders, not shadows.
+
+**Style: "cardless"** (from the LU Connect screenshots)
+- Pure black, hairline dividers, full-width rows instead of boxes; small muted section labels, white titles, dim subtitles.
+- Vertical timeline with circle nodes for status (used for election status: green done, white current, gray upcoming).
+- Underlined tabs, bottom sheets on `#0A0A0A` with one full-width primary button, pill buttons.
+- Keep out: gold/premium styling, glow logos, call and ringtone screens, rounded gray cards.
+- Primary button green with black text; secondary is a white outline on black.
+
+**Build order**
+1. Shared design system and one API client package (monorepo).
+2. LU INFINIT core as a web dashboard (university registry, founding admin codes).
+3. Student app (login, election list, ballot, receipt).
+4. Admin app (import students, elections, candidates, key ceremony status, Premium page).
+5. LU INFINIT grows (monitoring, audit, billing).
+6. LU Connect rewrite as a separate track.
+
+Old LU Vote and LU Connect screens were reviewed for flow and layout only; a screen map (keep / redesign / drop, each mapped to an endpoint) is still to be written when M8 starts.
+
+---
+
+## Before deploy (checklist)
+
+- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`. Review each first; re-run `alembic current` after.
+- Set `LU_ID_HASH_SECRET` on Render and back it up somewhere safe (losing it breaks duplicate detection for imported students).
+- Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
+- Keep `LU_RATE_LIMIT_ENABLED` unset or `true` in production.
+- Run the production smoke test, extended to the student and voting flow.
+- Independent security review of `ballot_crypto.py`; decide the admin early-close question.
 
 ---
 
@@ -443,9 +460,9 @@ The lesson: write tests before declaring a milestone complete, and check `git st
 Exact commands are in DEVELOPMENT.md. In outline:
 
 1. Work in Android + Termux; enter Ubuntu via proot-distro. Run git in Termux, and python/pytest/alembic in Ubuntu with the venv active.
-2. Run the full test suite (not just new tests) and confirm it matches the count above.
+2. Run the full test suite (not just new tests) and confirm it matches the count above (191).
 3. Run the production-safe smoke test after any schema or auth change.
-4. Check `alembic current` / `alembic history` against the migration chain above.
+4. Check `alembic current` / `alembic history` against the migration chain above (production is behind the test DB on purpose until deploy).
 5. Work from main, commit atomically, push to origin/main.
 
 If `from app...` imports fail with ModuleNotFoundError, you are either not in Ubuntu or the venv is not active.
@@ -466,40 +483,18 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 - Never skip the pre-commit git check-ignore on secrets.
 - Never change requirements.txt without re-running tests.
 - Never paste connection strings with passwords into any chat, log, or document.
-
+- Never apply migrations to production by hand outside the deploy checklist.
 
 ---
 
-## RESUME HERE (session of 2026-12-04, updated; overrides older sections)
+## NEXT (in order)
 
-**Pushed**
-- Rate limiting: Postgres-backed, 4 routes (admin consume-code 5/10min, refresh 30/min, student activate 10/min, student login 5/10min per IP). Migration d4a8b2c6e1f7.
-- Cast vote: POST /elections/{id}/vote (ballot_service.py, routes/voting.py). 16 tests.
-- DB freeze: triggers on election_positions and candidates, locked from 'scheduled' onward. Migration e5b9c3d7f2a8. 3 tests. Back to 'nominations' unlocks.
+1. Answer the open decisions: admin early-close, one session per account.
+2. Implement the chosen early-close rule (migration drafted for review first).
+3. One session per account (session id in the access token).
+4. Security headers and least-privilege DB role.
+5. Trustee ceremony and counting scripts.
+6. TOTP 2FA, then deploy prep.
 
-**Tests:** 158 + 3 step 2 + 3 rate limit + 16 voting + 3 content lock = about 183 expected. Full run still pending.
 
-**Approved voting design**
-- New key per election, 3 outside trustees, any 2 open; owner holds none
-- Offline key ceremony; trustees check key fingerprint before voting
-- Encrypted ballots, receipts, observer fingerprints, hard close at ends_at
-- Voting needs an approved candidate for every position; own university only
-- Ballot plaintext padded to a fixed size; optional positions may be skipped, required may not
 
-**Next**
-1. Receipt check endpoint and observer fingerprints
-2. Trustee ceremony and counting scripts (key-splitting tool chosen with a security reviewer)
-3. Full test run
-
-**Before deploy**
-- Migrations NOT applied to production: b7c1e4a9d2f0, c2d9f6a1b8e3, d4a8b2c6e1f7, e5b9c3d7f2a8 (apply together, in order)
-- Set LU_ID_HASH_SECRET on Render and back it up
-- uvicorn needs --proxy-headers on Render; LU_RATE_LIMIT_ENABLED unset or true
-- Security review of encryption (ballot_crypto.py)
-- Decide: admins can still close or archive during voting
-
-**Security review list**
-- Insertion order of voter_participation and ballots could correlate voters with ballots for someone with raw DB access (shuffled export, or separate transactions)
-- Per-IP login limit can lock out a whole campus behind shared Wi-Fi; key it on IP plus email or loosen it
-- Student login endpoint still leaks timing (limitation 18)
-- ID: the double-vote guard was fixed by switching to RETURNING; the exact cause of the earlier rowcount failure was not confirmed
