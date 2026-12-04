@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (after Milestone 5 completion and schema re-verification)
+**Last updated:** 2026-12-04 (after Milestone 3 completion)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -129,13 +129,16 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies.
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
-| POST /auth/student/activate | public (magic-link token) | consume activation token, mint JWTs, flip pending -> active |
+| POST /auth/student/activate | public (magic-link token) | consume an activation or login token, mint JWTs; activation flips pending -> active |
+| POST /auth/student/login | public | request a new login link by `{email, university_slug}`; always the same 200 response; link only sent to an active student; 60 s cooldown |
 
 **Student management (/students)**
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
-| POST /students/import | bearer (admin) | upload CSV, create pending students, return summary + (dev-mode) activation tokens |
+| POST /students/import | bearer (admin) | upload CSV, create pending students, queue activation emails after commit, return summary (+ plaintext tokens in dev mode only) |
+| GET /students/me | bearer (student) | the caller's own profile (never includes id_number_hash) |
+| PATCH /students/me | bearer (student) | update `course` and/or `profile_picture_url` only; other fields 422, empty body 400 |
 
 **Elections (/elections)**
 
@@ -190,8 +193,8 @@ Guard: candidate mutations are only allowed while the election is draft or nomin
 - Access token TTL: 15 min. Refresh token TTL: 30 days (rolling on use).
 - Admin OTP (sub-admin): 10 min TTL, single-use, format LU-XXXX-XXXX.
 - Admin OTP (founding): 30 min TTL, single-use.
-- Student activation token: 7-day TTL, single-use, prefix `lu_activate_`.
-- Student login token: 30-min TTL, single-use (issued by the service, not yet exposed over HTTP — see limitation 7).
+- Student activation token: 7-day TTL, single-use, prefix `lu_activate_`; emailed to each student after a CSV import.
+- Student login token: 30-min TTL, single-use, requested through POST /auth/student/login (60 s cooldown per student). Uses the same generator and `lu_activate_` prefix as activation tokens. Consumed at /auth/student/activate, row-locked so it cannot be used twice concurrently.
 - Refresh token format: `lu_rt_<43-char-urlsafe>`.
 - Keys: RS256 PEM in `.env` as `LU_JWT_PRIVATE_KEY_PEM` / `LU_JWT_PUBLIC_KEY_PEM`.
 - Audience sharing: admin and student tokens share one audience. Role is the only discriminator, checked at the dependency layer (`get_current_member` requires role='admin').
@@ -199,9 +202,7 @@ Guard: candidate mutations are only allowed while the election is draft or nomin
 
 ### Test Coverage
 
-**Last recorded full-suite result: 85 passing.** Runtime about 4–6 min (Termux to Neon round trips).
-
-Per-file counts as recorded:
+**Last full-suite run: 119 passing** (run with pytest-cov). Since then `test_auth_edge_cases.py` added 20 tests, which passed on their own. **Expected total: 139. Confirm with one full run and update this line.** Runtime of a full run: roughly 17+ min (Termux to Neon round trips).
 
 | File | Tests |
 |---|---|
@@ -210,9 +211,18 @@ Per-file counts as recorded:
 | test_auth_endpoints.py | 17 (four admin auth routes, happy and error paths, cross-university isolation) |
 | test_elections.py | 15 (CRUD, positions, status transitions, dates, auth) |
 | test_candidates.py | 15 (CRUD, status transitions, delete rules, tenant isolation, election locking) |
-| test_student_import.py | 8 (CSV import, partial success, duplicate handling, activation flow end-to-end) |
+| test_student_import.py | 9 (CSV import, partial success, duplicate handling, activation flow end-to-end) |
+| test_student_profile.py | 17 (get_current_student, GET/PATCH /students/me, forbidden fields, tenant isolation) |
+| test_m3_hardening.py | 4 (per-row import savepoints, login-token consumption rules) |
+| test_student_login.py | 11 (POST /auth/student/login: generic responses, cooldown, reissue, email failure) |
+| test_import_emails.py | 2 (activation emails after import, one failed email does not fail the rest) |
+| test_auth_edge_cases.py | 20 (token checks in deps, wrong-member token use, service guards, non-UTF-8 CSV, real email code paths with Resend mocked) |
 
-**Open discrepancy:** the per-file counts above sum to 88, not 85. One of the two figures is wrong. Reconcile with a `pytest --collect-only` run and correct this section. Earlier progression recorded: 50 after M2, 70 after M4, 85 after M5.
+**Open discrepancy:** the first six rows above were recorded earlier and sum to 89 against the 85 tests collected before M3-finish. At least one of the older per-file counts is wrong. The five M3-finish files (54 tests) are accurate, and 85 + 54 = 139. Get true per-file counts with `pytest --collect-only -q` and correct the table.
+
+**Coverage** (pytest-cov, one run at 119 tests; the tool is installed in the venv but deliberately not in requirements.txt): 88% overall. The lowest files at that time were email_service.py (43%, since covered by test_auth_edge_cases.py), database wiring, and unhappy-path error branches in the M2/M4/M5 routes.
+
+**Mutation check** (deliberately breaking one line at a time to see whether tests fail): 7 of 8 mutations were caught. The survivor changed the login route's status filter; it is a redundant guard, since `issue_login_token` also refuses non-active students and has its own service-level tests.
 
 ### End-to-End Verified on Production
 
@@ -232,16 +242,16 @@ lu-connect-voting/
       main.py                    app + router registration
       core/                      config.py, database.py, security.py
       models/                    base.py, election.py, membership.py (+ student auth/import models)
-      schemas/                   auth.py, candidate.py, election.py, student.py
+      schemas/                   auth.py, candidate.py, election.py, student.py, student_profile.py
       services/                  email, auth, election, candidate,
                                  student_auth_service, student_import_service
       api/
         database.py              get_db
         deps.py                  get_current_member, require_admin, CurrentMember
-        routes/                  auth, students, student_auth, elections, candidates
+        routes/                  auth, students, student_auth, student_me, elections, candidates
     migrations/versions/         5 migrations (see chain above)
     scripts/smoke_test_production.py
-    tests/                       conftest.py + 6 test files
+    tests/                       conftest.py + 11 test files
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
   database/   SQL / seed assets
   docs/       design notes
@@ -280,19 +290,25 @@ lu-connect-voting/
 - Real RS256 keypair generated, keyed into `.env`.
 - Production smoke test verified end-to-end.
 
-### Milestone 3 — Student Import + Profiles 🟡 Partially Complete
+### Milestone 3 — Student Import + Profiles ✅ Complete
 
-Student auth design is decided: CSV import + magic-link activation (chosen over OCR + secondary factor).
+Student auth design: CSV import + magic-link activation (chosen over OCR + secondary factor).
 
 **Built:**
-- Student CSV import (`/students/import`): header validation, row validation via Pydantic, id_number hashing, duplicate detection, per-row error reporting, batch recording in student_import_batches.
-- Magic-link activation: student_auth_tokens table, issue_activation_token, consume_student_token, POST /auth/student/activate. Flips pending -> active, mints JWT + refresh token.
-- 8 tests (test_student_import.py), including full end-to-end activation.
+- **CSV import** (`POST /students/import`): header and row validation, id_number hashing, per-row error reporting, batch recording. Each row inserts inside a savepoint, so one bad row never discards earlier good rows. Duplicate checks are case-insensitive on email.
+- **Activation emails:** queued after the import commits and sent in the background; one failed email does not fail the rest. With no Resend key (dev mode) tokens are returned in the response instead.
+- **Magic-link consumption** (`POST /auth/student/activate`): accepts activation and login tokens. The token row is locked while consumed. Pending students cannot use login tokens.
+- **Login link request** (`POST /auth/student/login`): body `{email, university_slug}`; same 200 response on every path; link only emailed to an active student; 60 s cooldown; if the email fails the token is discarded.
+- **`get_current_student`** dependency (shared `_authenticate` helper with the admin dependency; role read from the DB row).
+- **Profile endpoints** (`GET`/`PATCH /students/me`): only `course` and `profile_picture_url` are editable; picture must be an https URL of at most 500 characters; any other field is rejected with 422.
+- **Email:** `send_student_magic_link`; setting `LU_STUDENT_LINK_BASE_URL` (if empty, the email shows the raw token).
+- **54 tests added** across five files (see Test Coverage).
 
-**Not built (the M3-finish batch):**
-- Student profile endpoints: no GET /students/me or PATCH /students/me. Students cannot read or update their own course or profile_picture_url.
-- POST /auth/student/login: issue_login_token exists in the service but no HTTP endpoint exposes it.
-- Planned small fixes: import rollback (limitation 10), pending-login-token rejection (11), config docstring (12).
+**Deliberately not built:**
+- Profile picture upload (needs file storage; URL only for now).
+- Admin "resend activation" endpoint (see limitation 19; decision pending).
+
+**Carried forward:** limitations 16 to 20.
 
 ### Milestone 4 — Election Management APIs ✅ Complete
 - CRUD for elections and positions.
@@ -316,7 +332,7 @@ Scope (pending final approval at M6 planning):
 - No cryptographic ballot secrecy in M6 (ElectionGuard / homomorphic encryption deferred; see Decision Log).
 
 Dependencies identified:
-- `get_current_student` does not exist. `get_current_member` rejects non-admin roles with 401, so a sibling dependency is needed. Planned M6 step 0: refactor `api/app/api/deps.py`.
+- `get_current_student` exists (added in M3, in `api/app/api/deps.py`); M6 routes can use it directly.
 - New tables required: voter_tokens, votes. Not yet designed at migration level.
 
 **Decision Log (pending, deferred to M6 planning):**
@@ -349,27 +365,37 @@ All four were caught by tests before reaching users:
 3. **revoke_all_sessions invalid expiry.** Set expires_at = now(), which could violate ck_session_expiry_after_creation (requires expires_at > created_at) when now <= created_at (same-second revoke, clock skew). Fixed: expires_at = created_at + interval '1 microsecond' — always satisfies the constraint and is always in the past.
 4. **revoke-all route broken by dependency chain.** Same underlying get_db issue; fixed by the same change as bug 2.
 
+**Found by code review during M3-finish** (fixed, with tests unless noted):
+
+5. **Student import rollback discarded good rows.** `session.rollback()` inside the per-row loop wiped every earlier row while `success_count` and the token list still counted them. Fixed with a savepoint per row.
+6. **Case-variant duplicate emails.** The duplicate check compared the email as typed, but rows are stored lowercased, so `CAROL@x.org` after `carol@x.org` slipped through to the database constraint. Fixed by lowercasing before the check.
+7. **Pending student could consume a login token.** Fixed: login-purpose tokens are rejected for pending students.
+8. **Token reissue could violate `ck_student_token_expiry`.** Expiring old tokens set `expires_at` from the app clock, which can break `expires_at > created_at` under clock skew (same class as bug 3). Fixed: `created_at + 1 microsecond`. No test reproduces the skew itself.
+9. **Concurrent token use.** Two simultaneous requests with the same token could both succeed. Fixed with a row lock on the matched token. Not covered by a concurrency test.
+
 The lesson: write tests before declaring a milestone complete.
 
 ---
 
 ## Known Limitations (documented, not bugs)
 
-1. **Access token revocation gap:** access tokens remain valid up to 15 min after revocation. Mitigated by `get_current_member` checking status='active' on every request.
+1. **Access token revocation gap:** access tokens remain valid up to 15 min after revocation. Mitigated by the dependencies checking status='active' on every request.
 2. **No refresh token rotation:** refresh tokens are not rotated on use. Deferred to M10 hardening.
 3. **No device-trust challenge:** new devices need no additional verification. Deferred to M10.
 4. **No audit log table:** auth and election actions go to stdout (Render logs are greppable). Full audit table is M7.
-5. **Same email at multiple universities:** an email can exist at two universities, and the consume-code flow looks up by email only, returning the earliest-created match. Fix requires university_slug in the consume-code request; deferred until M3-finish or later.
-6. **No RLS yet:** tenant isolation is enforced at the app layer (`get_current_member` + explicit WHERE clauses). RLS is M1c.
-7. **Student cannot re-request a login link:** `issue_login_token` exists in student_auth_service.py but no HTTP endpoint calls it. A student who loses their activation link or logs out has no recovery path. Fix is in M3-finish.
-8. **Student profiles not readable or writable:** course and profile_picture_url are populated by CSV import but no student-facing endpoint exposes them. Fix is in M3-finish.
+5. **Same email at multiple universities (admins):** an email can exist at two universities, and `/auth/consume-code` looks up by email only, returning the earliest-created match. Students are not affected (their login takes `university_slug`). Fix for admins: add university_slug to the consume-code request.
+6. **No RLS yet:** tenant isolation is enforced at the app layer (auth dependencies + explicit WHERE clauses). RLS is M1c.
 9. **Election can open for voting with zero approved candidates:** `update_election_status` allows scheduled -> voting without checking candidate existence or approval status. Proposed fix is M6 decision 4.
-10. **Import rollback scope:** `student_import_service.process_student_csv` calls session.rollback() inside the per-row loop, so a mid-file IntegrityError discards pending state of all prior rows in the same session, not just the failing row. Untested (no test imports duplicate rows within one CSV). Flagged for an import-hardening pass.
-11. **Pending student can consume a login token:** `consume_student_token` will mint tokens for a pending student holding a purpose='login' token. `issue_login_token` requires status='active' at issue, so this is only reachable if a token was issued while active and consumed after the member was reverted to pending. Narrow but real. Consider rejecting pending unconditionally on login-purpose consumption.
-12. **config.py docstring is wrong:** it claims secrets have no defaults and fail closed at import time, but all field declarations have default="", so the app starts with empty keys and fails later (first sign/verify). Fix is a one-line docstring change or removing the defaults; do not change behavior without checking all `settings.LU_*` reads first.
 13. **No index on student_import_batches.uploaded_by:** only university_id is indexed, so "what did admin X import" is a table scan. Minor.
 14. **Audience sharing between admin and student JWTs:** both use `LU_JWT_AUDIENCE_ADMIN`. Role is the only discriminator, checked by the dependency layer. Correct today, but a third role would need an audience-per-role scheme.
-15. **Test count mismatch:** per-file counts sum to 88 against a recorded total of 85 (see Test Coverage). To be reconciled.
+15. **Test count mismatch:** older per-file counts do not sum to the collected total (see Test Coverage). To be reconciled.
+16. **ID number hash cannot detect duplicates:** `id_number_hash` is Argon2, which is salted, so the same ID number hashes differently each time and the unique index on (university_id, id_number_hash) can never fire for real data. The M1b verification of "duplicate student id_number blocked" should be re-checked. Fix: a keyed deterministic hash (HMAC with a server secret) for this column. Decide before M6.
+17. **Token consumption scans all unexpired tokens:** `consume_student_token` loads every unexpired, unconsumed student token and runs an Argon2 check on each. After a large import this is slow per click. Fix: put a lookup ID in the token format. Do before real-world use.
+18. **Login endpoint leaks timing; no rate limiting:** an existing account does an Argon2 hash and an email send, so its response is slower than an unknown one. The 60 s per-student cooldown is a stopgap, not rate limiting. Proper fix is M10.
+19. **No way to resend an activation email:** if an activation email fails, the student stays `pending`; `/auth/student/login` only serves active students and there is no admin resend endpoint. **Decision pending:** build the endpoint, or accept for now.
+20. **Emails are sent from in-process background tasks:** a server restart loses queued emails and there is no retry or delivery tracking. Acceptable for now; revisit with a proper queue in M10.
+
+(Items 7, 8, 10, 11 and 12 from the previous list were fixed in M3-finish; numbers are kept so references stay valid. See "Found by code review" under Bugs.)
 
 ---
 
@@ -396,6 +422,9 @@ The lesson: write tests before declaring a milestone complete.
 - Passwordless admin auth: email + OTP is the auth boundary, so email compromise means account compromise. Known limitation, documented.
 - Student auth: CSV import + magic-link activation, chosen over OCR + secondary factor. Implemented in M3, tests green.
 - Student refresh tokens reuse the admin_sessions table. A future "list admin sessions" UI must filter by member role.
+- Students may edit only `course` and `profile_picture_url`; name, email, admission number and ID stay admin-controlled via CSV import. Pictures are https URLs only; upload is deferred.
+- Student login is requested with `university_slug`, always returns the same response, and only emails active students.
+- Student magic links point at `LU_STUDENT_LINK_BASE_URL` once a frontend exists; until then emails carry the raw token.
 
 ### Security posture
 - Secrets live in `.env` (git-ignored) and Render env vars, never committed.
