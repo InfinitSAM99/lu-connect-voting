@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 CandidateStatus = Literal["pending", "approved", "rejected", "withdrawn"]
 
@@ -17,6 +17,17 @@ class CandidateCreateRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=200)
     manifesto: str | None = Field(None, max_length=5000)
     photo_url: str | None = Field(None, max_length=2000)
+
+    @field_validator("photo_url")
+    @classmethod
+    def _https_only(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        if (not v.startswith("https://") or len(v) <= len("https://")
+                or any(c.isspace() for c in v)):
+            raise ValueError("photo_url must be an https:// URL")
+        return v
 
 
 class CandidateStatusUpdateRequest(BaseModel):
