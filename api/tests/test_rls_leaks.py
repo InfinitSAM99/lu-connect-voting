@@ -22,12 +22,13 @@ def _seed(db, uni_id):
              "ORDER BY created_at LIMIT 1"),
         {"u": uni_id},
     ).scalar()
-    eid, pid, cid, sid, iid, tid = (uuid.uuid4() for _ in range(6))
+    eid, pid, cid, sid, iid, tid, kid, bid = (uuid.uuid4() for _ in range(8))
     p = {
         "u": uni_id, "mid": mid, "eid": eid, "pid": pid, "cid": cid,
-        "sid": sid, "iid": iid, "tid": tid,
+        "sid": sid, "iid": iid, "tid": tid, "kid": kid, "bid": bid,
         "h1": uuid.uuid4().hex, "h2": uuid.uuid4().hex,
-        "h3": uuid.uuid4().hex, "rh": uuid.uuid4().hex * 2,
+        "h3": uuid.uuid4().hex, "h4": uuid.uuid4().hex,
+        "rh": uuid.uuid4().hex * 2,
     }
     for sql in (
         "INSERT INTO elections (id, university_id, name, status) "
@@ -53,6 +54,11 @@ def _seed(db, uni_id):
         "VALUES (:eid, :mid)",
         "INSERT INTO ballots (id, election_id, ciphertext, receipt_hash) "
         "VALUES (gen_random_uuid(), :eid, decode('00', 'hex'), :rh)",
+        "INSERT INTO university_api_keys (id, university_id, name, key_hash) "
+        "VALUES (:kid, :u, 'leak test', :h4)",
+        "INSERT INTO student_import_batches (id, university_id, uploaded_by, "
+        "filename, total_rows, success_count, error_count) "
+        "VALUES (:bid, :u, :mid, 'leak.csv', 1, 1, 0)",
     ):
         db.execute(text(sql), p)
     db.commit()
@@ -68,6 +74,8 @@ def _seed(db, uni_id):
         "election_keys": ("election_id", eid),
         "voter_participation": ("election_id", eid),
         "ballots": ("election_id", eid),
+        "university_api_keys": ("id", kid),
+        "student_import_batches": ("id", bid),
     }
 
 
@@ -139,7 +147,10 @@ def test_cannot_update_or_delete_other_tenant(tenants, test_engine):
     assert not bad, "\n".join(bad)
 
 
-@pytest.mark.parametrize("sql_key", ["position", "candidate", "ballot"])
+@pytest.mark.parametrize(
+    "sql_key",
+    ["position", "candidate", "ballot", "api_key", "import_batch"],
+)
 def test_cannot_insert_under_other_tenant(tenants, test_engine, sql_key):
     a, b, seed_a, seed_b = tenants
     sqls = {
@@ -159,6 +170,17 @@ def test_cannot_insert_under_other_tenant(tenants, test_engine, sql_key):
             "INSERT INTO ballots (id, election_id, ciphertext, receipt_hash) "
             "VALUES (gen_random_uuid(), :e, decode('00', 'hex'), :h)",
             {"e": seed_b["elections"][1], "h": uuid.uuid4().hex * 2},
+        ),
+        "api_key": (
+            "INSERT INTO university_api_keys (id, university_id, name, "
+            "key_hash) VALUES (gen_random_uuid(), :u, 'X', :h)",
+            {"u": b, "h": uuid.uuid4().hex},
+        ),
+        "import_batch": (
+            "INSERT INTO student_import_batches (id, university_id, "
+            "uploaded_by, filename, total_rows, success_count, error_count) "
+            "VALUES (gen_random_uuid(), :u, :m, 'x.csv', 1, 1, 0)",
+            {"u": b, "m": seed_b["university_members"][1]},
         ),
     }
     sql, params = sqls[sql_key]
