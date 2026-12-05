@@ -25,20 +25,7 @@ jobs:
       DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:1/none
       TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
       LU_TEST_AS_APP_ROLE: "true"
-      APP_NAME: lu-connect-voting
-      APP_VERSION: ci
-      DEBUG: "false"
-      LU_JWT_ALGORITHM: RS256
-      LU_JWT_ISSUER: lu-infinit
-      LU_JWT_AUDIENCE_ADMIN: lu-connect-voting-admin
-      LU_JWT_ACCESS_TTL_MINUTES: "15"
-      LU_JWT_REFRESH_TTL_DAYS: "30"
-      LU_OTP_TTL_MINUTES_SUBADMIN: "10"
-      LU_OTP_TTL_MINUTES_FOUNDING: "30"
-      LU_OTP_PREFIX: LU
       LU_RESEND_API_KEY: re_ci_dummy
-      LU_RESEND_FROM_EMAIL: ci@example.org
-      LU_RESEND_FROM_NAME: LU CI
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
