@@ -32,3 +32,6 @@ A secure, transparent and independently verifiable electronic voting platform.
 ## Development Status
 
 Phase 1: Project foundation.
+
+
+by [samuel Mugasia]
