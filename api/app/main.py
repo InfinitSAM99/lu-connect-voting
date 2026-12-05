@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.students import router as students_router
@@ -8,15 +9,28 @@ from app.api.routes.candidates import router as candidates_router
 from app.api.routes.student_me import router as student_me_router
 from app.api.routes.voting import router as voting_router
 from app.api.routes.observer import router as observer_router
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import settings
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.web_policy import docs_urls, parse_cors_origins
 
 app = FastAPI(
     title=settings.APP_NAME,
     description="Backend API for the LU-CONNECT-VOTING platform",
     version=settings.APP_VERSION,
+    **docs_urls(settings.LU_ENABLE_API_DOCS),
 )
 
+# The last one added runs first: security headers, then CORS, then size limit.
+app.add_middleware(BodyLimitMiddleware)
+_cors_origins = parse_cors_origins(settings.LU_CORS_ORIGINS)
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 app.add_middleware(SecurityHeadersMiddleware)
 
 # ----------------------------------------------------------------------

@@ -8,6 +8,12 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     DATABASE_URL: str = ""
 
+    # Interactive API docs. Leave off in production.
+    LU_ENABLE_API_DOCS: bool = False
+    # Comma-separated web origins allowed to call the API from a browser.
+    # Empty means none.
+    LU_CORS_ORIGINS: str = ""
+
     # ------------------------------------------------------------------
     # Milestone 2 — Authentication
     #

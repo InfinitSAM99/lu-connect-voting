@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-05 (RLS leak tests cover all 13 tenant tables; CI green, 232 passed; security headers added)
+**Last updated:** 2026-12-05 (security headers in, CI green at 237; docs off, request size limits and CORS written, awaiting CI)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -19,7 +19,7 @@ This file is the single source of truth for what has been built, what was decide
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
-- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push. Commit `118c83a`: 232 passed; `pip-audit` found no known vulnerabilities. The security headers commit that follows adds 5 tests (expected 237; confirm in CI).
+- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push. Commit `118c83a`: 232 passed; `pip-audit` found no known vulnerabilities. Commit `8e8e5d2` (security headers): 237 passed. The hardening commit that follows adds 16 tests (expected 253; confirm in CI).
 - **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
@@ -485,6 +485,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 - Set `LU_ID_HASH_SECRET` on Render and back it up somewhere safe (losing it breaks duplicate detection for imported students).
 - Create the `lu_app` role on production by hand with psql (NOSUPERUSER NOBYPASSRLS, password generated locally, never pasted anywhere) BEFORE applying a7d2e5b8c1f4, then switch the Render `DATABASE_URL` to `lu_app`. Migrations keep running as `neondb_owner`.
 - Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
+- Leave `LU_ENABLE_API_DOCS` unset on Render; set `LU_CORS_ORIGINS` to the web app addresses once they exist.
 - Keep `LU_RATE_LIMIT_ENABLED` unset or `true` in production.
 - After the migrations, run `python scripts/schema_fingerprint.py DATABASE_URL` and the same for `TEST_DATABASE_URL` from `api/`, then `diff` them: the output must be empty. Also compare the `lu_app` grants by hand (the script does not cover roles).
 - Run the production smoke test, extended to the student and voting flow.
@@ -527,11 +528,12 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-05**
-- M1c done on the test DB, leak tests complete; CI green (232 passed at `118c83a`). Nothing deployed to production.
-- Security headers added (`app/core/security_headers.py`, `tests/test_security_headers.py`): HSTS, nosniff, X-Frame-Options, Referrer-Policy, no-store, CSP (not on the docs pages). Starlette's bare 500 for unhandled exceptions does not get them. Confirm CI is green.
+- M1c done on the test DB, leak tests complete; CI green (237 passed at `8e8e5d2`). Nothing deployed to production.
+- Security headers added (`app/core/security_headers.py`, `tests/test_security_headers.py`): HSTS, nosniff, X-Frame-Options, Referrer-Policy, no-store, CSP (not on the docs pages). Starlette's bare 500 for unhandled exceptions does not get them.
+- Pre-deploy hardening written (confirm CI): API docs off unless `LU_ENABLE_API_DOCS=true`; request bodies limited to 256 KB (2 MB for `/students/import`); CORS allows only origins listed in `LU_CORS_ORIGINS` (none by default).
 - On the phone, run pytest one file at a time, never while CI runs.
 
-1. Rest of the pre-deploy hardening: API docs off in production, request size limits, strict CORS.
-2. Find an independent security reviewer: limitation 27 and `ballot_crypto.py`.
-3. Trustee ceremony and counting scripts.
-4. Extend the production smoke test; TOTP 2FA; deploy prep.
+1. Find an independent security reviewer: limitation 27 and `ballot_crypto.py`.
+2. Extend the production smoke test to the student and voting flow.
+3. Trustee ceremony and counting scripts (key-splitting tool chosen with the reviewer).
+4. TOTP 2FA; deploy prep.
