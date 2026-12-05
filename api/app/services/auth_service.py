@@ -263,6 +263,16 @@ def _load_live_session_for_refresh(
         raise InvalidRefreshToken("Refresh token is invalid or expired.")
     session_id, _secret = parsed
 
+    # RLS: resolve the tenant from the session id first.
+    from sqlalchemy import text
+    from app.core.database import set_tenant
+
+    uid = session.execute(
+        text("SELECT tenant_for_session(:i)"), {"i": session_id}
+    ).scalar()
+    if uid is not None:
+        set_tenant(session, uid)
+
     now = datetime.now(timezone.utc)
     row = session.execute(
         select(AdminSession).where(
@@ -431,6 +441,18 @@ def consume_code(
     raw_code = _normalize_otp_code(code)
     if not raw_code:
         raise InvalidCode("Empty code.")
+
+    # RLS: resolve the tenant from the claimed admin email first.
+    # NULL (unknown email, or admin at 2+ universities) fails closed.
+    from sqlalchemy import text
+    from app.core.database import set_tenant
+
+    uid = session.execute(
+        text("SELECT tenant_for_admin_email(:e)"),
+        {"e": email.strip().lower()},
+    ).scalar()
+    if uid is not None:
+        set_tenant(session, uid)
 
     member = _load_member_by_email(
         session, university_id=None, email=email.strip().lower()
