@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-05 (M1c: RLS policies and tenant_for_* lookups wired into all public routes; 230 tests pass as lu_app on the test DB)
+**Last updated:** 2026-12-05 (M1c RLS done on test DB; CI green, 230 passed; schema fingerprint script)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -19,6 +19,8 @@ This file is the single source of truth for what has been built, what was decide
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
+- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push: 230 passed in about 8 min (224 existing + 6 leak tests).
+- **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
 - **Test DB:** migrations applied through head by the test suite.
@@ -222,6 +224,13 @@ Test-suite notes:
 ### End-to-End Verified on Production
 `api/scripts/smoke_test_production.py` creates a throwaway university and founding admin, exercises the auth flow, and cleans up. It predates the student and voting flows and does not cover them. Extend it before the first real election.
 
+### Continuous integration
+- `.github/workflows/ci.yml`: job `tests` (pip install pinned requirements, throwaway JWT keys and ID-hash secret generated per run, `pytest` with `LU_TEST_AS_APP_ROLE=true`) and job `audit` (`pip-audit`, report-only).
+- Only real secret: repo secret `TEST_DATABASE_URL` (must start `postgresql+psycopg://`). `DATABASE_URL` is a dummy so CI cannot reach production. A concurrency group allows one run at a time (the shared Neon test DB deadlocks otherwise).
+- Do NOT set `LU_RESEND_API_KEY` in CI: its absence is "dev mode", and student import tests depend on it (a dummy key made 5 tests fail).
+- The CI log prints the throwaway key values; harmless, but add masking if the repo goes public.
+- Do not run pytest on the phone while CI is running (same test DB).
+
 ### Repository layout (confirm with `tree`)
 
 ```
@@ -267,17 +276,17 @@ lu-connect-voting/
 Row-Level Security as defense in depth.
 
 **Done**
-- Role `lu_app` (LOGIN, NOSUPERUSER, NOBYPASSRLS) created by hand on the TEST DB only. Grants migration `a7d2e5b8c1f4` (e2319e2) gives least privilege. `GRANT lu_app TO neondb_owner` is a test-only convenience.
-- Tenant hook in `app/core/database.py`: `set_tenant()` plus an `after_begin` listener (transaction-local; `SET LOCAL ROLE lu_app` when `session.info["as_app"]`). `_authenticate` calls `set_tenant()` after the JWT is verified.
-- Policy `tenant_isolation` on `elections` (`b8e3f7a2c5d1`) and on 12 more tables (`c9f4a8b3d6e2`). Tables without `university_id` go through `elections` or `university_members`.
-- SECURITY DEFINER lookups with pinned `search_path`, EXECUTE for `lu_app` only: `tenant_for_slug`, `tenant_for_election`, `tenant_for_session`, `tenant_for_token`, `tenant_for_admin_email`.
-- Public routes wired 2026-12-05: login (slug), activate (token id, in the service), consume-code (admin email; an ambiguous email fails closed), refresh (session id, in the service), receipt check and observer (election id, route dependency).
-- Tests: every test file passes as `lu_app`, one at a time. `tests/test_rls_leaks.py` covers 11 of the 13 tenant tables (read, no-tenant, update/delete, insert under another tenant).
+- Role `lu_app` (NOSUPERUSER, NOBYPASSRLS) on the TEST DB only; grants migration `a7d2e5b8c1f4`. `GRANT lu_app TO neondb_owner` is a test-only convenience.
+- `set_tenant()` plus `after_begin` hook in `app/core/database.py` (transaction-local; `SET LOCAL ROLE lu_app` when `session.info["as_app"]`). `_authenticate` calls `set_tenant()` after the JWT is verified.
+- Policy `tenant_isolation` on `elections` (`b8e3f7a2c5d1`) and 12 more tables (`c9f4a8b3d6e2`).
+- SECURITY DEFINER lookups with pinned `search_path`: `tenant_for_slug`, `tenant_for_election`, `tenant_for_session`, `tenant_for_token`, `tenant_for_admin_email`.
+- Public routes wired: login (slug), activate (token id, in the service), consume-code (admin email; ambiguous email fails closed), refresh (session id, in the service), receipt check and observer (election id, route dependency).
+- Tests: all files pass as `lu_app`; `tests/test_rls_leaks.py` covers 11 of 13 tenant tables.
+- Test DB password rotated 2026-12-05 after it appeared in a traceback.
 
 **Remaining**
 1. Leak tests for `university_api_keys` and `student_import_batches`.
 2. At deploy: create `lu_app` on production by hand BEFORE applying `a7d2e5b8c1f4`, then switch `DATABASE_URL` (migrations stay on `neondb_owner`).
-3. CI must set `LU_TEST_AS_APP_ROLE=true`; it is off by default.
 
 ### Milestone 2 — Authentication ✅ Complete
 Argon2id, RS256 JWT, OTP and refresh tokens, Resend email, 4 auth endpoints, status check on every request.
@@ -519,12 +528,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-05**
-- M1c is done on the test DB. Not yet on production.
-- On the phone, run pytest one file at a time; never two pytest processes at once (shared Neon test DB).
+- M1c done on the test DB; CI green (230 passed). Nothing deployed to production.
+- On the phone, run pytest one file at a time, never while CI runs.
 
-1. Finish M1c: leak tests for the two remaining tables.
-2. CI that runs the full suite with `LU_TEST_AS_APP_ROLE=true` (GitHub Actions).
-3. Security headers.
-4. Security reviewer: limitation 27 and `ballot_crypto.py`.
-5. Trustee ceremony and counting scripts.
-6. TOTP 2FA, deploy prep, extended smoke test.
+1. Leak tests for `university_api_keys` and `student_import_batches` (needs the model's columns; the model file is under `api/app/models/`).
+2. Security headers.
+3. Find an independent security reviewer: limitation 27 and `ballot_crypto.py`.
+4. Trustee ceremony and counting scripts.
+5. Extend the production smoke test; TOTP 2FA; deploy prep.
