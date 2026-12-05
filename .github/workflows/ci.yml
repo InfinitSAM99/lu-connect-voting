@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# One run at a time: two pytest processes on the shared Neon test DB deadlock.
+concurrency:
+  group: neon-test-db
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: api
+    env:
+      # Dummy on purpose: production is unreachable from CI.
+      DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:1/none
+      TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
+      LU_TEST_AS_APP_ROLE: "true"
+      APP_NAME: lu-connect-voting
+      APP_VERSION: ci
+      DEBUG: "false"
+      LU_JWT_ALGORITHM: RS256
+      LU_JWT_ISSUER: lu-infinit
+      LU_JWT_AUDIENCE_ADMIN: lu-connect-voting-admin
+      LU_JWT_ACCESS_TTL_MINUTES: "15"
+      LU_JWT_REFRESH_TTL_DAYS: "30"
+      LU_OTP_TTL_MINUTES_SUBADMIN: "10"
+      LU_OTP_TTL_MINUTES_FOUNDING: "30"
+      LU_OTP_PREFIX: LU
+      LU_RESEND_API_KEY: re_ci_dummy
+      LU_RESEND_FROM_EMAIL: ci@example.org
+      LU_RESEND_FROM_NAME: LU CI
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Throwaway keys for this run
+        run: |
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /tmp/jwt_priv.pem
+          openssl pkey -in /tmp/jwt_priv.pem -pubout -out /tmp/jwt_pub.pem
+          echo "LU_JWT_PRIVATE_KEY_PEM=$(awk 'NF {printf "%s\\n", $0}' /tmp/jwt_priv.pem)" >> "$GITHUB_ENV"
+          echo "LU_JWT_PUBLIC_KEY_PEM=$(awk 'NF {printf "%s\\n", $0}' /tmp/jwt_pub.pem)" >> "$GITHUB_ENV"
+          echo "LU_ID_HASH_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Test suite as lu_app
+        run: pytest -q --tb=short
+
+  audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true  # report-only until the first clean run
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit && pip-audit -r api/requirements.txt
