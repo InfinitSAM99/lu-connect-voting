@@ -25,7 +25,6 @@ jobs:
       DATABASE_URL: postgresql+psycopg://ci:ci@127.0.0.1:1/none
       TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
       LU_TEST_AS_APP_ROLE: "true"
-      LU_RESEND_API_KEY: re_ci_dummy
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
