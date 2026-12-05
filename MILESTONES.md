@@ -2,24 +2,24 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-05 (security headers in, CI green at 237; docs off, request size limits and CORS written, awaiting CI)
+**Last updated:** 2026-12-05 (hardening on main, CI green at 253; ballot box sealing written on branch `claude/seal-ballot-box`, awaiting merge and CI)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
 ---
 
-## Current State (as of 2026-12-04)
+## Current State (as of 2026-12-05)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Eight newer migrations are NOT applied** (see "Before deploy").
-- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `c9f4a8b3d6e2`. The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Nine newer migrations are NOT applied** (see "Before deploy").
+- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `c9f4a8b3d6e2` (`d1e5a9c3b7f4` once CI runs with the sealing branch merged). The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** single `main` branch, all work pushed.
 - **Runtime environment:** Android + Termux + `proot-distro` Ubuntu, Python 3.12, venv at `api/.venv`.
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
-- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push. Commit `118c83a`: 232 passed; `pip-audit` found no known vulnerabilities. Commit `8e8e5d2` (security headers): 237 passed. The hardening commit that follows adds 16 tests (expected 253; confirm in CI).
+- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push to `main` and on pull requests. `118c83a`: 232 passed. `8e8e5d2`: 237. `dac581a`: 253 passed, `pip-audit` found no known vulnerabilities. The sealing commit adds 7 tests (expected 260; NOT yet run in CI).
 - **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
@@ -33,7 +33,7 @@ This file is the single source of truth for what has been built, what was decide
 
 (Production currently has the first 10 plus `alembic_version` = 11 tables.)
 
-**Migration chain** (linear, head = `c9f4a8b3d6e2`):
+**Migration chain** (linear, head = `d1e5a9c3b7f4`):
 
 ```
 <base>
@@ -50,6 +50,7 @@ This file is the single source of truth for what has been built, what was decide
   -> a7d2e5b8c1f4  grant lu_app privileges       (not on production)
   -> b8e3f7a2c5d1  rls pilot on elections             (not on production)
   -> c9f4a8b3d6e2  rls on all tenant tables + tenant_for_* lookups  (not on production)
+  -> d1e5a9c3b7f4  seal the ballot box when voting ends             (not on production)
 ```
 
 #### universities
@@ -107,7 +108,8 @@ This file is the single source of truth for what has been built, what was decide
 
 ### Database Triggers
 - `trg_enforce_university_admin_limit` (university_members): 15-admin cap with `pg_advisory_xact_lock`, race-safe; revoked admins free a seat.
-- `forbid_vote_change` (b7c1e4a9d2f0): blocks edits to `ballots` and `voter_participation`, attached as `trg_ballots_append_only` and `trg_voter_participation_append_only` (confirmed 2026-12-05).
+- `forbid_vote_change` (b7c1e4a9d2f0, changed in d1e5a9c3b7f4): blocks edits to `ballots` and `voter_participation`. The only DELETE allowed is from inside the seal trigger.
+- `trg_elections_seal_ballot_box` (d1e5a9c3b7f4, SECURITY DEFINER): when status leaves `voting`, that election's participation rows and ballots are rewritten in random order in the same transaction, so they share one xmin.
 - `trg_election_keys_lock`: the election key cannot be inserted, changed or deleted once the election is `voting`, `closed`, `certified` or `archived`.
 - `trg_elections_lock` (`lock_election_dates`): once an election is in `voting` or later, dates and university cannot change and status cannot go back to draft/nominations/scheduled.
 - `trg_positions_lock` and `trg_candidates_lock` (e5b9c3d7f2a8): positions and candidates cannot be inserted, updated or deleted once the election is `scheduled` or later. They take `FOR SHARE` on the election row so a status change and a content write cannot interleave. Moving back to `nominations` unlocks (the state machine allows it from `scheduled`).
@@ -209,7 +211,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 
 ### Test Coverage
 
-**Last full-suite run: 2026-12-04, 208 tests** (see Verification provenance).
+**Last full-suite run: CI 2026-12-05, 253 tests** (see Verification provenance). New since 208 includes test_rls_leaks, test_security_headers, test_hardening; test_ballot_seal (7) awaits CI.
 
 New this session: test_voting.py (16, including a concurrent double-vote test and decrypting a stored ballot), test_observer.py (7), test_rate_limit.py (3), test_content_lock.py (4), plus the election-key and voting-guard tests added in M6 step 2. Earlier files unchanged: test_security, test_auth_edge_cases, test_auth_endpoints, test_student_profile, test_candidates, test_elections, test_otp_lifecycle, test_student_login, test_resend_activation, test_student_import, test_m3_hardening, test_import_emails.
 
@@ -241,7 +243,8 @@ lu-connect-voting/
   api/
     app/
       main.py                    app + router registration
-      core/                      config, database, security, ballot_crypto
+      core/                      config, database, security, ballot_crypto,
+                                 security_headers, body_limit, web_policy
       models/                    base, election, membership, student_auth, integration, voting
       schemas/                   auth, candidate, election, student, student_profile
       services/                  email, auth, election, candidate, student_auth,
@@ -252,7 +255,7 @@ lu-connect-voting/
         deps.py                  get_current_member, get_current_student, require_admin
         routes/                  auth, students, student_auth, student_me, elections,
                                  candidates, voting, observer
-    migrations/versions/         13 migrations (chain above)
+    migrations/versions/         14 migrations (chain above)
     scripts/smoke_test_production.py
     tests/                       conftest.py + test files
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
@@ -299,7 +302,7 @@ CRUD, backend-validated state machine, UTC storage, routes own the transaction.
 ### Milestone 5 — Candidate Management ✅ Complete
 Add, approve, reject, withdraw, delete; frozen once voting is near.
 
-### Milestone 6 — Secure Voting Engine 🟨 About 85% (API side done)
+### Milestone 6 — Secure Voting Engine 🟨 In progress (API side done)
 
 **Built and pushed**
 - Voting tables (election_keys, voter_participation, ballots), election key upload and test challenge, opening guard, date lock.
@@ -307,10 +310,11 @@ Add, approve, reject, withdraw, delete; frozen once voting is near.
 - Cast encrypted vote endpoint with race-safe double-vote guard.
 - DB freeze triggers for positions and candidates.
 - Receipt check and public observer report.
-- Full suite last run green at 208 (2026-12-04, before efc1ade and 4f52a34). Since then verified by file only.
+- Full suite green in CI at 253 (`dac581a`).
+- On branch, awaiting CI: ballot box sealing (migration `d1e5a9c3b7f4`, `tests/test_ballot_seal.py`).
 
 **Remaining**
-1. Fix for limitation 27 (voter-ballot link).
+1. Limitation 27: sealing written (partial fix); merge, confirm CI, then security review.
 2. Trustee ceremony and counting scripts (key generation, 2-of-3 splitting, decrypt and tally, trustees sign the observer fingerprint). Key-splitting tool to be chosen with a security reviewer.
 3. Independent review of `ballot_crypto.py`.
 4. Deploy prep (see "Before deploy").
@@ -380,7 +384,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 24. **Observer fingerprint trusts the server** until trustees (and observers who record it at close) sign or store it.
 25. **`ballot_crypto.py` has had no independent review.** Non-negotiable before real elections.
 26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
-27. **Voter-ballot link (confirmed 2026-12-04, test DB):** voter_participation and ballots share xmin, so database access links each student to their ballot. Needs security review before any real election.
+27. **Voter-ballot link (confirmed 2026-12-04, test DB):** voter_participation and ballots share xmin while voting is open. Partly fixed by sealing at close (d1e5a9c3b7f4), which also removes insertion order from the live tables (limitation 22). Still exposed: database reads during voting, WAL, backups and point-in-time history, dead row versions until `VACUUM voter_participation, ballots`, and the time between `ends_at` and an admin closing. Needs security review before any real election.
 
 (Items 7, 8, 10, 11, 12, 15 and 19 were closed earlier; numbers are kept so references stay valid.)
 
@@ -423,7 +427,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 1. **Admin early-close** (`voting -> closed/archived` before `ends_at`):
    (a) block until `ends_at` passes (database time); (b) only the founding admin may stop early, with an audit row; (c) leave as is. **Recommendation: (b)** (needs a small migration and an audit table).
 2. **One session per account:** adopt "latest login wins": activation or login revokes the student's other sessions, the access token carries a session id that is checked on every request, and the old device gets an email. Not a substitute for the double-vote guard.
-3. **Key-splitting tool** for the trustee ceremony, chosen with a security reviewer.
+3. **Key splitting (2 of 3), asked 2026-12-05, NOT answered:** (a) pair method: split the key separately for each trustee pair, two pieces each, no new library (suggested); (b) Shamir secret sharing with a well-vetted tool. Either needs the security reviewer.
 4. **Fonts for the apps:** keep the handwriting font for headings only, and a clean font (Inter or system) for ballots, receipts and results?
 
 ---
@@ -481,7 +485,8 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 
 ## Before deploy (checklist)
 
-- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`, `a7d2e5b8c1f4`, `b8e3f7a2c5d1`, `c9f4a8b3d6e2`. Review each first; re-run `alembic current` after.
+- Run `VACUUM voter_participation, ballots;` after closing each election.
+- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`, `a7d2e5b8c1f4`, `b8e3f7a2c5d1`, `c9f4a8b3d6e2`, `d1e5a9c3b7f4`. Review each first; re-run `alembic current` after.
 - Set `LU_ID_HASH_SECRET` on Render and back it up somewhere safe (losing it breaks duplicate detection for imported students).
 - Create the `lu_app` role on production by hand with psql (NOSUPERUSER NOBYPASSRLS, password generated locally, never pasted anywhere) BEFORE applying a7d2e5b8c1f4, then switch the Render `DATABASE_URL` to `lu_app`. Migrations keep running as `neondb_owner`.
 - Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
@@ -498,7 +503,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 Exact commands are in DEVELOPMENT.md. In outline:
 
 1. Work in Android + Termux; enter Ubuntu via proot-distro. Run git in Termux, and python/pytest/alembic in Ubuntu with the venv active.
-2. Run the full test suite (not just new tests) and confirm it matches the count above (208).
+2. Run the full test suite (not just new tests) and confirm it matches the latest CI count above.
 3. Run the production-safe smoke test after any schema or auth change.
 4. Check `alembic current` / `alembic history` against the migration chain above (production is behind the test DB on purpose until deploy).
 5. Work from main, commit atomically, push to origin/main.
@@ -527,13 +532,16 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 
 ## NEXT (in order)
 
-**Handoff 2026-12-05**
-- M1c done on the test DB, leak tests complete; CI green (237 passed at `8e8e5d2`). Nothing deployed to production.
-- Security headers added (`app/core/security_headers.py`, `tests/test_security_headers.py`): HSTS, nosniff, X-Frame-Options, Referrer-Policy, no-store, CSP (not on the docs pages). Starlette's bare 500 for unhandled exceptions does not get them.
-- Pre-deploy hardening written (confirm CI): API docs off unless `LU_ENABLE_API_DOCS=true`; request bodies limited to 256 KB (2 MB for `/students/import`); CORS allows only origins listed in `LU_CORS_ORIGINS` (none by default).
-- On the phone, run pytest one file at a time, never while CI runs.
+**Handoff 2026-12-05 (afternoon)**
+- `main` was at `dac581a`: RLS leak tests, security headers, API docs off unless `LU_ENABLE_API_DOCS=true`, body limits (256 KB, 2 MB for `/students/import`), CORS only for `LU_CORS_ORIGINS`. CI green, 253 passed.
+- Branch `claude/seal-ballot-box` holds the sealing migration, its tests and this file. The SQL was checked on a temporary PostgreSQL with simplified tables; pytest has not run on it.
+- Owner's priority: finish secure voting before anything else.
+- Nothing deployed to production. On the phone, run pytest one file at a time, never while CI runs.
 
-1. Find an independent security reviewer: limitation 27 and `ballot_crypto.py`.
-2. Extend the production smoke test to the student and voting flow.
-3. Trustee ceremony and counting scripts (key-splitting tool chosen with the reviewer).
-4. TOTP 2FA; deploy prep.
+1. Merge `claude/seal-ballot-box` into `main` (review the migration first) and confirm CI shows 260 passed:
+   `git fetch origin && git merge --ff-only origin/claude/seal-ballot-box && git push origin main`
+2. Owner answers the key-splitting question (Open Decisions).
+3. Trustee ceremony script (key generation, 2-of-3 split) and counting script (decrypt in random order, output totals only, trustees sign the observer fingerprint).
+4. Find an independent security reviewer: `ballot_crypto.py`, limitation 27, the sealing trigger, key splitting.
+5. Extend the production smoke test to the student and voting flow.
+6. TOTP 2FA; deploy prep.
