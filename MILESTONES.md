@@ -22,7 +22,7 @@ This file is the single source of truth for what has been built, what was decide
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
 - **Test DB:** migrations applied through head by the test suite.
-- **Production DB:** at `5dbf6ead3d27`; constraint-level re-inspection not performed. None of the M6 schema is on production yet.
+- **Production DB:** at `5dbf6ead3d27`; schema fingerprint 2026-12-05 (`api/scripts/schema_fingerprint.py`) shows production is an exact prefix of the test DB: the only differences are the objects from the six-plus migrations not yet applied. None of the M6 schema is on production yet.
 
 ### Database Schema
 
@@ -105,7 +105,7 @@ This file is the single source of truth for what has been built, what was decide
 
 ### Database Triggers
 - `trg_enforce_university_admin_limit` (university_members): 15-admin cap with `pg_advisory_xact_lock`, race-safe; revoked admins free a seat.
-- `forbid_vote_change` (b7c1e4a9d2f0): blocks edits to the voting tables. (Confirm exactly which tables it is attached to when next reading that migration.)
+- `forbid_vote_change` (b7c1e4a9d2f0): blocks edits to `ballots` and `voter_participation`, attached as `trg_ballots_append_only` and `trg_voter_participation_append_only` (confirmed 2026-12-05).
 - `trg_election_keys_lock`: the election key cannot be inserted, changed or deleted once the election is `voting`, `closed`, `certified` or `archived`.
 - `trg_elections_lock` (`lock_election_dates`): once an election is in `voting` or later, dates and university cannot change and status cannot go back to draft/nominations/scheduled.
 - `trg_positions_lock` and `trg_candidates_lock` (e5b9c3d7f2a8): positions and candidates cannot be inserted, updated or deleted once the election is `scheduled` or later. They take `FOR SHARE` on the election row so a status change and a content write cannot interleave. Moving back to `nominations` unlocks (the state machine allows it from `scheduled`).
@@ -478,6 +478,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 - Create the `lu_app` role on production by hand with psql (NOSUPERUSER NOBYPASSRLS, password generated locally, never pasted anywhere) BEFORE applying a7d2e5b8c1f4, then switch the Render `DATABASE_URL` to `lu_app`. Migrations keep running as `neondb_owner`.
 - Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
 - Keep `LU_RATE_LIMIT_ENABLED` unset or `true` in production.
+- After the migrations, run `python scripts/schema_fingerprint.py DATABASE_URL` and the same for `TEST_DATABASE_URL` from `api/`, then `diff` them: the output must be empty. Also compare the `lu_app` grants by hand (the script does not cover roles).
 - Run the production smoke test, extended to the student and voting flow.
 - Independent security review of `ballot_crypto.py`.
 
