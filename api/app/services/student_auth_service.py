@@ -161,6 +161,16 @@ def consume_student_token(session: Session, *, token: str) -> ConsumedStudentTok
     except ValueError:
         raise InvalidStudentToken("Invalid or expired token.")
 
+    # RLS: resolve the tenant from the token's own row id first.
+    from sqlalchemy import text
+    from app.core.database import set_tenant
+
+    uid = session.execute(
+        text("SELECT tenant_for_token(:i)"), {"i": token_id}
+    ).scalar()
+    if uid is not None:
+        set_tenant(session, uid)
+
     # Lock the row so two simultaneous requests cannot both succeed.
     now = datetime.now(timezone.utc)
     matched = session.execute(

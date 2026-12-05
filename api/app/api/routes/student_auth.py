@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import text
+from app.core.database import set_tenant
 from sqlalchemy.orm import Session
 
 from app.api.database import get_db
@@ -127,6 +129,11 @@ def student_login_route(
     slug = body.university_slug.strip()
 
     try:
+        uid = db.execute(
+            text("SELECT tenant_for_slug(:s)"), {"s": slug}
+        ).scalar()
+        if uid is not None:
+            set_tenant(db, uid)
         member = db.execute(
             select(UniversityMember)
             .join(University, University.id == UniversityMember.university_id)
