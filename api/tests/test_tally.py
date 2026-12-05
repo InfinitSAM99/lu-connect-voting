@@ -72,7 +72,16 @@ def test_unpad_rejects_dirty_padding():
         t.unpad(good[:-1] + b"\x01")
 
 
-def test_full_ceremony_then_count(tmp_path, capsys):
+def _sign(out, trustee, eid, fp, dest):
+    assert key_ceremony.main([
+        "sign", "--trustee-file", str(out / f"trustee-{trustee}.txt"),
+        "--election-id", str(eid), "--observer-fingerprint", fp,
+        "--out", str(dest)]) == 0
+    return dest
+
+
+def _closed_election(tmp_path):
+    """Ceremony, five ballots, and the tally arguments up to --shares."""
     out = tmp_path / "c"
     assert key_ceremony.main(["generate", "--out", str(out)]) == 0
     public = json.loads((out / "public.json").read_text())
@@ -81,10 +90,23 @@ def test_full_ceremony_then_count(tmp_path, capsys):
     blobs = [_ballot(eid, pub, a, b) for a, b in PICKS]
     ballots = tmp_path / "ballots.txt"
     ballots.write_text("".join(base64.b64encode(b).decode() + "\n" for b in blobs))
+    fp = t.observer_fingerprint(eid, blobs)
+    return out, public, eid, fp, ballots
+
+
+def _args(out, public, eid, fp, ballots, sigs):
+    return ["tally", "--ballots", str(ballots), "--election-id", str(eid),
+            "--observer-fingerprint", fp, "--public-key", public["public_key"],
+            "--public-json", str(out / "public.json"),
+            "--signatures", *map(str, sigs), "--shares"]
+
+
+def test_full_ceremony_then_count(tmp_path, capsys):
+    out, public, eid, fp, ballots = _closed_election(tmp_path)
+    sigs = [_sign(out, 1, eid, fp, tmp_path / "s1.txt"),
+            _sign(out, 3, eid, fp, tmp_path / "s3.txt")]
     capsys.readouterr()
-    args = ["tally", "--ballots", str(ballots), "--election-id", str(eid),
-            "--observer-fingerprint", t.observer_fingerprint(eid, blobs),
-            "--public-key", public["public_key"], "--shares"]
+    args = _args(out, public, eid, fp, ballots, sigs)
 
     # Any two trustees can count.
     assert key_ceremony.main(args + [str(out / "trustee-1.txt"),
@@ -92,7 +114,7 @@ def test_full_ceremony_then_count(tmp_path, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["positions"][P1]["candidates"] == {A: 3, B: 2}
 
-    # One trustee cannot.
+    # One trustee's shares cannot open the key.
     assert key_ceremony.main(args + [str(out / "trustee-2.txt")]) == 3
 
     # A ballot set that differs from the published fingerprint is refused.
@@ -102,9 +124,36 @@ def test_full_ceremony_then_count(tmp_path, capsys):
                                       str(out / "trustee-2.txt")]) == 3
 
 
+def test_count_refuses_without_two_trustee_signatures(tmp_path, capsys):
+    out, public, eid, fp, ballots = _closed_election(tmp_path)
+    shares = [str(out / "trustee-1.txt"), str(out / "trustee-3.txt")]
+    one = [_sign(out, 1, eid, fp, tmp_path / "s1.txt")]
+    capsys.readouterr()
+    assert key_ceremony.main(
+        _args(out, public, eid, fp, ballots, one) + shares) == 3
+    assert "need signatures from 2" in capsys.readouterr().err
+    # The same trustee signing twice is still one trustee.
+    twice = [one[0], _sign(out, 1, eid, fp, tmp_path / "s1b.txt")]
+    assert key_ceremony.main(
+        _args(out, public, eid, fp, ballots, twice) + shares) == 3
+
+
+def test_count_refuses_a_signature_for_another_fingerprint(tmp_path, capsys):
+    out, public, eid, fp, ballots = _closed_election(tmp_path)
+    shares = [str(out / "trustee-1.txt"), str(out / "trustee-3.txt")]
+    sigs = [_sign(out, 1, eid, fp, tmp_path / "s1.txt"),
+            _sign(out, 3, eid, "1" * 64, tmp_path / "s3.txt")]
+    capsys.readouterr()
+    assert key_ceremony.main(
+        _args(out, public, eid, fp, ballots, sigs) + shares) == 3
+    assert "does not match" in capsys.readouterr().err
+
+
 def test_generate_writes_private_files_and_refuses_a_used_folder(tmp_path):
     out = tmp_path / "c"
     assert key_ceremony.main(["generate", "--out", str(out)]) == 0
     assert (out / "trustee-1.txt").stat().st_mode & 0o077 == 0
     assert "PRIVATE" not in (out / "public.json").read_text().upper()
+    assert "LU-SIGN-1" not in (out / "public.json").read_text()
+    assert "LU-SIGN-1" in (out / "trustee-1.txt").read_text()
     assert key_ceremony.main(["generate", "--out", str(out)]) == 2
