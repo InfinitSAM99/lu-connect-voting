@@ -137,16 +137,31 @@ def test_closing_an_election_with_no_votes_works(
 
 def test_seal_refuses_to_run_if_rls_applies_to_its_owner(
         client, db_session, make_university):
-    """With FORCE RLS the seal would silently match no rows. It must fail."""
+    """If row level security applied to the function owner, the seal would
+    silently match no rows. It must fail instead.
+
+    The test database owner has BYPASSRLS (as Neon's does), so FORCE RLS
+    changes nothing for it. Instead the function is handed to lu_app, which
+    IS subject to RLS. Everything here is rolled back.
+    """
+    if not db_session.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = 'lu_app'")).first():
+        pytest.skip("lu_app role missing on this database")
     uni = make_university()
     ids = _cast(client, db_session, uni, 2)
     try:
-        db_session.execute(text(TOGGLE.format("DISABLE")))
-        db_session.execute(text("ALTER TABLE ballots FORCE ROW LEVEL SECURITY"))
+        try:
+            db_session.execute(text(TOGGLE.format("DISABLE")))
+            db_session.execute(text("GRANT CREATE ON SCHEMA public TO lu_app"))
+            db_session.execute(
+                text("ALTER FUNCTION seal_ballot_box() OWNER TO lu_app"))
+        except DBAPIError as exc:
+            db_session.rollback()
+            pytest.skip(f"cannot hand the seal function to lu_app here: {exc.orig}")
         with pytest.raises(DBAPIError, match="bypass row level security"):
             db_session.execute(
                 text("UPDATE elections SET status = 'closed' WHERE id = :e"),
                 {"e": ids["e"]})
     finally:
-        db_session.rollback()  # DDL is transactional: FORCE is undone
+        db_session.rollback()  # DDL and grants are transactional: all undone
     assert len(set(_xmins(db_session, "ballots", ids["e"]))) == 2
