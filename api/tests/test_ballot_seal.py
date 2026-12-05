@@ -25,7 +25,7 @@ def _snapshot(db, eid):
     return sorted(voters), sorted((i, bytes(c), h) for i, c, h in ballots)
 
 
-def _close(db, eid, *, as_app_for=None):
+def _close(db, eid, *, as_app_for=None, to="closed"):
     """Move out of 'voting'. The early-stop guard is off for this only."""
     db.execute(text(TOGGLE.format("DISABLE")))
     if as_app_for is not None:
@@ -34,8 +34,8 @@ def _close(db, eid, *, as_app_for=None):
             text("SELECT set_config('app.university_id', :u, true)"),
             {"u": str(as_app_for)},
         )
-    db.execute(text("UPDATE elections SET status = 'closed' WHERE id = :e"),
-               {"e": eid})
+    db.execute(text("UPDATE elections SET status = :s WHERE id = :e"),
+               {"s": to, "e": eid})
     if as_app_for is not None:
         db.execute(text("RESET ROLE"))
     db.execute(text(TOGGLE.format("ENABLE")))
@@ -108,3 +108,45 @@ def test_direct_changes_stay_blocked_after_close(
     with pytest.raises(DBAPIError, match="append-only"):
         db_session.execute(text(sql))
     db_session.rollback()
+
+
+def test_archiving_straight_from_voting_also_seals(
+        client, db_session, make_university):
+    uni = make_university()
+    ids = _cast(client, db_session, uni, 3)
+    before = _snapshot(db_session, ids["e"])
+    _close(db_session, ids["e"], to="archived")
+    both = (_xmins(db_session, "voter_participation", ids["e"])
+            + _xmins(db_session, "ballots", ids["e"]))
+    assert len(both) == 6 and len(set(both)) == 1
+    assert _snapshot(db_session, ids["e"]) == before
+
+
+def test_closing_an_election_with_no_votes_works(
+        client, db_session, make_university):
+    uni = make_university()
+    ids, _ = _setup(db_session, uni)
+    _close(db_session, ids["e"])
+    assert _xmins(db_session, "ballots", ids["e"]) == []
+    assert _xmins(db_session, "voter_participation", ids["e"]) == []
+    status = db_session.execute(
+        text("SELECT status FROM elections WHERE id = :e"),
+        {"e": ids["e"]}).scalar_one()
+    assert status == "closed"
+
+
+def test_seal_refuses_to_run_if_rls_applies_to_its_owner(
+        client, db_session, make_university):
+    """With FORCE RLS the seal would silently match no rows. It must fail."""
+    uni = make_university()
+    ids = _cast(client, db_session, uni, 2)
+    try:
+        db_session.execute(text(TOGGLE.format("DISABLE")))
+        db_session.execute(text("ALTER TABLE ballots FORCE ROW LEVEL SECURITY"))
+        with pytest.raises(DBAPIError, match="bypass row level security"):
+            db_session.execute(
+                text("UPDATE elections SET status = 'closed' WHERE id = :e"),
+                {"e": ids["e"]})
+    finally:
+        db_session.rollback()  # DDL is transactional: FORCE is undone
+    assert len(set(_xmins(db_session, "ballots", ids["e"]))) == 2

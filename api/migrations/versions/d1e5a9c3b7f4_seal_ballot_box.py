@@ -50,6 +50,14 @@ def upgrade() -> None:
         removed bigint;
         written bigint;
     BEGIN
+        -- If row level security ever applies to this function's owner,
+        -- the deletes below would match nothing and the count checks
+        -- would still pass (0 = 0). Fail loudly instead.
+        IF row_security_active('ballots')
+           OR row_security_active('voter_participation') THEN
+            RAISE EXCEPTION 'seal must bypass row level security';
+        END IF;
+
         PERFORM set_config('app.sealing', NEW.id::text, true);
 
         SELECT count(*) INTO removed
