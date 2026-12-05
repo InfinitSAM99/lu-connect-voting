@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-04 (refresh token session binding 4f52a34; M1c started; lu_app grants a7d2e5b8c1f4 on test DB)
+**Last updated:** 2026-12-05 (M1c: RLS policies and tenant_for_* lookups wired into all public routes; 230 tests pass as lu_app on the test DB)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -11,14 +11,15 @@ This file is the single source of truth for what has been built, what was decide
 ## Current State (as of 2026-12-04)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Six newer migrations are NOT applied** (see "Before deploy").
-- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `a7d2e5b8c1f4`. The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Eight newer migrations are NOT applied** (see "Before deploy").
+- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `c9f4a8b3d6e2`. The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** single `main` branch, all work pushed.
 - **Runtime environment:** Android + Termux + `proot-distro` Ubuntu, Python 3.12, venv at `api/.venv`.
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
+- **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
 - **Test DB:** migrations applied through head by the test suite.
 - **Production DB:** at `5dbf6ead3d27`; constraint-level re-inspection not performed. None of the M6 schema is on production yet.
@@ -30,7 +31,7 @@ This file is the single source of truth for what has been built, what was decide
 
 (Production currently has the first 10 plus `alembic_version` = 11 tables.)
 
-**Migration chain** (linear, head = `a7d2e5b8c1f4`):
+**Migration chain** (linear, head = `c9f4a8b3d6e2`):
 
 ```
 <base>
@@ -45,6 +46,8 @@ This file is the single source of truth for what has been built, what was decide
   -> e5b9c3d7f2a8  lock positions and candidates      (not on production)
   -> f6a1c4d8b2e9  block early stop            (not on production)
   -> a7d2e5b8c1f4  grant lu_app privileges       (not on production)
+  -> b8e3f7a2c5d1  rls pilot on elections             (not on production)
+  -> c9f4a8b3d6e2  rls on all tenant tables + tenant_for_* lookups  (not on production)
 ```
 
 #### universities
@@ -240,7 +243,7 @@ lu-connect-voting/
         deps.py                  get_current_member, get_current_student, require_admin
         routes/                  auth, students, student_auth, student_me, elections,
                                  candidates, voting, observer
-    migrations/versions/         10 migrations (chain above)
+    migrations/versions/         13 migrations (chain above)
     scripts/smoke_test_production.py
     tests/                       conftest.py + test files
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
@@ -260,26 +263,21 @@ lu-connect-voting/
 ### Milestone 1b — Membership + 15-Admin Cap ✅ Complete
 3 membership tables, unique indexes, race-safe 15-admin trigger.
 
-### Milestone 1c — RLS Hardening 🟨 In progress
+### Milestone 1c — RLS Hardening 🟩 Nearly complete (test DB)
 Row-Level Security as defense in depth.
 
-**Done (2026-12-04)**
-- Role `lu_app` (LOGIN, NOSUPERUSER, NOBYPASSRLS) created by hand on the TEST DB only; verified in pg_roles.
-- Migration `a7d2e5b8c1f4` grants least-privilege access (14 tables; DELETE only on candidates, admin_sessions, rate_limit_hits; ballots and voter_participation INSERT/SELECT only; universities SELECT only; nothing on alembic_version). Guarded by a pg_roles check, so it is a no-op where the role is missing. Applied to test DB, committed and pushed (e2319e2).
-- Verified with SET LOCAL ROLE lu_app: UPDATE/DELETE on ballots and INSERT on universities are denied.
-- `GRANT lu_app TO neondb_owner WITH INHERIT FALSE, SET TRUE` on the test DB is a test-only convenience (PostgreSQL 16+ needs it for SET ROLE). Not needed in production, where the app connects as lu_app.
-
-**In progress (NOT committed)**
-- Tenant hook in `app/core/database.py`: `set_tenant()` and an `after_begin` listener on the `Session` class that applies `set_config('app.university_id', ..., true)` per transaction (transaction-local, safe with Neon's pooler) and `SET LOCAL ROLE lu_app` when `session.info["as_app"]` is set.
-- `tests/conftest.py`: the `client` fixture opts request sessions into lu_app when `LU_TEST_AS_APP_ROLE=true`; seeding sessions stay owner.
+**Done**
+- Role `lu_app` (LOGIN, NOSUPERUSER, NOBYPASSRLS) created by hand on the TEST DB only. Grants migration `a7d2e5b8c1f4` (e2319e2) gives least privilege. `GRANT lu_app TO neondb_owner` is a test-only convenience.
+- Tenant hook in `app/core/database.py`: `set_tenant()` plus an `after_begin` listener (transaction-local; `SET LOCAL ROLE lu_app` when `session.info["as_app"]`). `_authenticate` calls `set_tenant()` after the JWT is verified.
+- Policy `tenant_isolation` on `elections` (`b8e3f7a2c5d1`) and on 12 more tables (`c9f4a8b3d6e2`). Tables without `university_id` go through `elections` or `university_members`.
+- SECURITY DEFINER lookups with pinned `search_path`, EXECUTE for `lu_app` only: `tenant_for_slug`, `tenant_for_election`, `tenant_for_session`, `tenant_for_token`, `tenant_for_admin_email`.
+- Public routes wired 2026-12-05: login (slug), activate (token id, in the service), consume-code (admin email; an ambiguous email fails closed), refresh (session id, in the service), receipt check and observer (election id, route dependency).
+- Tests: every test file passes as `lu_app`, one at a time. `tests/test_rls_leaks.py` covers 11 of the 13 tenant tables (read, no-tenant, update/delete, insert under another tenant).
 
 **Remaining**
-1. Call `set_tenant()` in `_authenticate` after the JWT is verified.
-2. RLS policies, piloting `elections`, then the other 12 tenant tables (those without university_id go through `elections`).
-3. SECURITY DEFINER lookup functions with pinned search_path for public routes (login, consume-code, refresh, activate, receipt check, observer).
-4. Cross-tenant leak tests on every table.
-5. Run the full suite file by file with LU_TEST_AS_APP_ROLE=true.
-6. At deploy: create lu_app on production and switch DATABASE_URL.
+1. Leak tests for `university_api_keys` and `student_import_batches`.
+2. At deploy: create `lu_app` on production by hand BEFORE applying `a7d2e5b8c1f4`, then switch `DATABASE_URL` (migrations stay on `neondb_owner`).
+3. CI must set `LU_TEST_AS_APP_ROLE=true`; it is off by default.
 
 ### Milestone 2 — Authentication ✅ Complete
 Argon2id, RS256 JWT, OTP and refresh tokens, Resend email, 4 auth endpoints, status check on every request.
@@ -359,8 +357,8 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 2. **No refresh token rotation:** deferred to M10 (add reuse detection).
 3. **No device-trust challenge.** Students: latest login wins (2026-12-04); a replaced session triggers an email (efc1ade). Admins can still hold several sessions.
 4. **No audit log table:** actions go to stdout. Full audit table is M7.
-5. **Same email at multiple universities (admins):** `/auth/consume-code` looks up by email only. Fix: add university_slug to the request.
-6. **No RLS yet:** tenant isolation is app-layer. RLS is M1c.
+5. **Same email at multiple universities (admins):** `/auth/consume-code` looks up by email only. Fix: add university_slug to the request. Since 2026-12-05 consume-code resolves the tenant by email (tenant_for_admin_email); an admin at 2+ universities now fails closed.
+6. ~~No RLS yet~~ - RLS is in place on the test DB (M1c); production is pending deploy.
 9. ~~Election can open with zero approved candidates~~ — fixed in M6 (opening guard).
 13. **No index on student_import_batches.uploaded_by.** Minor.
 14. **Admin and student JWTs share an audience.** A third role needs an audience-per-role scheme (LU INFINIT owner will need its own).
@@ -475,7 +473,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 
 ## Before deploy (checklist)
 
-- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`, `a7d2e5b8c1f4`. Review each first; re-run `alembic current` after.
+- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`, `a7d2e5b8c1f4`, `b8e3f7a2c5d1`, `c9f4a8b3d6e2`. Review each first; re-run `alembic current` after.
 - Set `LU_ID_HASH_SECRET` on Render and back it up somewhere safe (losing it breaks duplicate detection for imported students).
 - Create the `lu_app` role on production by hand with psql (NOSUPERUSER NOBYPASSRLS, password generated locally, never pasted anywhere) BEFORE applying a7d2e5b8c1f4, then switch the Render `DATABASE_URL` to `lu_app`. Migrations keep running as `neondb_owner`.
 - Run uvicorn with `--proxy-headers` on Render so rate limits see real client IPs.
@@ -519,17 +517,13 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 
 ## NEXT (in order)
 
-**Handoff 2026-12-04 (updated)**
-- Refresh token lookup fix DONE (4f52a34): token carries its session id, one row lookup, one Argon2 check. Old refresh tokens in circulation stop working (acceptable before real users).
-- Verified by file, NOT a full run: test_refresh_token, test_student_refresh, test_security (33), test_auth_edge_cases (20), test_auth_endpoints (17), test_otp_lifecycle (11), test_student_login (11), test_student_profile (17). All passed.
-- Full suite has not been run since efc1ade. On the phone, run one file at a time (long runs drop on the network and hang). Never run two pytest processes at once: they share one Neon test DB and deadlock (seen 2026-12-04). Plan: run the full suite in GitHub Actions CI.
-- M1c started. `neondb_owner` has BYPASSRLS (checked on test DB), so the app needs a limited `lu_app` role created with SQL, not the Neon Console.
-- Tests can run API requests as `lu_app` with SET ROLE. Set the university per transaction. Public routes need narrow lookup functions.
-- M1c progress: grants migration a7d2e5b8c1f4 pushed (e2319e2). Tenant hook and conftest change are uncommitted; `import os` fix and tests/test_elections.py re-run still to be confirmed. No RLS policies exist yet, so nothing is enforced.
+**Handoff 2026-12-05**
+- M1c is done on the test DB. Not yet on production.
+- On the phone, run pytest one file at a time; never two pytest processes at once (shared Neon test DB).
 
-1. M1c row-level security and least-privilege role (plan in prose first).
-2. CI that runs the full suite (GitHub Actions).
+1. Finish M1c: leak tests for the two remaining tables.
+2. CI that runs the full suite with `LU_TEST_AS_APP_ROLE=true` (GitHub Actions).
 3. Security headers.
-4. Security reviewer: limitation 27 and ballot_crypto.py.
+4. Security reviewer: limitation 27 and `ballot_crypto.py`.
 5. Trustee ceremony and counting scripts.
 6. TOTP 2FA, deploy prep, extended smoke test.
