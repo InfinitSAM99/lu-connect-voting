@@ -232,6 +232,10 @@ def _verify_otp_for_member(
         )
         .order_by(AdminInvitationCode.expires_at.desc())
         .limit(1)
+        # Row lock: two simultaneous requests with the same code take
+        # turns, and the second sees it consumed.
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
 
     if row is None:
