@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-06 (just after midnight). CI green at 288 passed on `main` after migration `a4f7c1d9e3b6` (reapply seal guard). A batch is written and awaiting CI: trustee signatures, student election endpoints, new tests.
+**Last updated:** 2026-12-06. CI green at **304 passed** on `main`: trustee signatures, student election endpoints and their tests are in. Nothing deployed to production.
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -19,7 +19,7 @@ This file is the single source of truth for what has been built, what was decide
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
-- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push to `main` and on pull requests. `118c83a`: 232 passed. `8e8e5d2`: 237. `dac581a`: 253 passed, `pip-audit` found no known vulnerabilities. Since then: `0e33ec4` (sealing) merged by `c7a81d1`, then `33382de` (seal guard, more seal tests, `key_split`, `tally`, ceremony and export scripts, `test_key_split.py`, `test_tally.py`). **CI on `33382de`: 285 passed, 1 failed** (`test_seal_refuses_to_run_if_rls_applies_to_its_owner`). Cause: migration `d1e5a9c3b7f4` had been edited to add the RLS guard after it was already applied to the shared test database, so that database kept the old `seal_ballot_box()`. Fixed by new migration `a4f7c1d9e3b6` (CREATE OR REPLACE of both seal functions), a test that hands the function to `lu_app`, and `test_seal_function_current.py` (checks the live function body). **After the fix: 288 passed.** A static count of the zip taken from `33382de` finds 251 test functions across 34 files (parametrized tests expand to more, so this is not the CI number).
+- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push to `main` and on pull requests. `118c83a`: 232 passed. `8e8e5d2`: 237. `dac581a`: 253 passed, `pip-audit` found no known vulnerabilities. Since then: `0e33ec4` (sealing) merged by `c7a81d1`, then `33382de` (seal guard, more seal tests, `key_split`, `tally`, ceremony and export scripts, `test_key_split.py`, `test_tally.py`). **CI on `33382de`: 285 passed, 1 failed** (`test_seal_refuses_to_run_if_rls_applies_to_its_owner`). Cause: migration `d1e5a9c3b7f4` had been edited to add the RLS guard after it was already applied to the shared test database, so that database kept the old `seal_ballot_box()`. Fixed by new migration `a4f7c1d9e3b6` (CREATE OR REPLACE of both seal functions), a test that hands the function to `lu_app`, and `test_seal_function_current.py` (checks the live function body). **After the fix: 288 passed.** Then the signatures and student-endpoints batch: **304 passed**, no failures. A static count of the zip taken from `33382de` finds 251 test functions across 34 files (parametrized tests expand to more, so this is not the CI number).
 - **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
@@ -139,7 +139,7 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies (
 **Student management (/students)**
 - POST /students/import (admin), POST /students/{member_id}/resend-activation (admin), GET and PATCH /students/me (student; only `course` and `profile_picture_url` editable).
 
-**Student elections (pending batch, awaiting CI)**
+**Student elections (CI green, 304)**
 - GET /students/me/elections: the student's own university's elections in `scheduled`, `voting`, `closed` or `certified`, each with `has_voted` and an advisory `can_vote` (status, database time and not yet voted).
 - GET /students/me/elections/{id}: ballot view with positions and APPROVED candidates only; 404 for another university's election or one not yet scheduled.
 - `has_voted` reads the student's own `voter_participation` row; it never links to a ballot.
@@ -212,7 +212,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 - `scripts/key_ceremony.py generate`: makes the X25519 key, splits it, self-tests that every pair recovers the same public key and that no single trustee can, writes `trustee-1..3.txt` (mode 0600) and `public.json`, and refuses a non-empty output folder. The private key is never written or printed. Run on an offline machine; hand each trustee only their own file.
 - `scripts/export_ballots.py`: exports ciphertexts of a closed, certified or archived election, one base64 line each, using `LU_EXPORT_DATABASE_URL` (owner role; `lu_app` is RLS-scoped and sees nothing). Refuses other statuses; never prints the URL.
 - `app/core/tally.py` and `key_ceremony.py tally`: recomputes the `lu-observer-v1` fingerprint from the exported ballots and stops if it differs from the published one; recombines the key from two trustees' files and stops if its public key differs from the election's; opens ballots in random order; prints totals and skip counts per position only. One unreadable ballot stops the count and reports only how many, never which.
-- Pending batch (written, awaiting CI): `app/core/signing.py` and `key_ceremony.py sign`. Each trustee gets an Ed25519 signing key at generate (private line `LU-SIGN-1` in their own file, public keys in `public.json`). At close two trustees sign `lu-trustee-sign-v1 \n election_id \n fingerprint`; `tally` now REQUIRES `--public-json` and `--signatures` and stops unless 2 different trustees' signatures are valid for this election, ceremony and fingerprint (one bad signature stops everything).
+- Trustee signatures (CI green, 304): `app/core/signing.py` and `key_ceremony.py sign`. Each trustee gets an Ed25519 signing key at generate (private line `LU-SIGN-1` in their own file, public keys in `public.json`). At close two trustees sign `lu-trustee-sign-v1 \n election_id \n fingerprint`; `tally` now REQUIRES `--public-json` and `--signatures` and stops unless 2 different trustees' signatures are valid for this election, ceremony and fingerprint (one bad signature stops everything).
 - Not built: the server does not store or publish the signatures; the combined private key exists in memory on the counting machine; share files are plain text on the trustees' media.
 
 ### Approved Voting Design
@@ -333,7 +333,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near.
 **Remaining**
 1. Confirm CI on `33382de` and record the count.
 2. Limitation 27: sealing is in `main` (partial fix); security review still needed.
-3. Trustee signatures are written (pending batch); a rehearsal of the full ceremony on the real offline machine is still to do. The server still does not store or publish the signatures.
+3. Trustee signatures are done and tested; a rehearsal of the full ceremony on the real offline machine is still to do. The server still does not store or publish the signatures.
 4. Independent review of `ballot_crypto.py`, `key_split.py`, `tally.py` and the sealing trigger.
 5. Deploy prep (see "Before deploy").
 6. Extend the production smoke test to the student and voting flow.
@@ -399,7 +399,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 21. **Per-IP rate limits and shared campus Wi-Fi:** many students behind one IP can lock each other out (login is 5 per 10 min). Key on IP plus email, or loosen. Also needs `--proxy-headers` on Render so the limit sees the real client IP.
 22. **Insertion-order correlation (partly fixed by sealing at close; still true while voting is open and in backups/WAL):** someone with raw database access could match `voter_participation` rows to `ballots` by insertion order. Options: shuffled export for counting, or separate transactions.
 23. ~~Admins can close voting early~~ — fixed 2026-12-04 (app check and trigger).
-24. **Observer fingerprint trusts the server** (partly fixed in the pending batch: the count now needs signatures from 2 trustees over the fingerprint; the server does not store or publish them) until trustees (and observers who record it at close) sign or store it. The tally script checks the ballots against a fingerprint the operator passes in, so observers must record it at close.
+24. **Observer fingerprint trusts the server** (partly fixed: the count now needs signatures from 2 trustees over the fingerprint; the server does not store or publish them) until trustees (and observers who record it at close) sign or store it. The tally script checks the ballots against a fingerprint the operator passes in, so observers must record it at close.
 25. **`ballot_crypto.py`, `key_split.py` and `tally.py` have had no independent review.** Non-negotiable before real elections.
 28. **Ceremony weak points:** the private key lives in memory on the counting machine; trustee share files are plain text; the pair method gives each trustee two pieces and has no verifiable secret sharing (a trustee can hand over a wrong piece; it is caught, but not attributed to a trustee).
 26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
@@ -560,12 +560,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-06**
-- `main` CI is green at 288 passed (after `a4f7c1d9e3b6`). Nothing deployed to production; on the phone run pytest one file at a time, never while CI runs.
-- A batch is written and NOT yet in CI: `signing.py`, updated `key_ceremony.py` and `test_tally.py`, `test_signing.py`, `student_elections` schemas, the two routes in `student_me.py`, `test_student_elections.py`. The signing and ceremony tests were run locally (34 passed); the student route tests were not run anywhere yet.
+- `main` CI is green at 304 passed. Nothing deployed to production; on the phone run pytest one file at a time, never while CI runs.
 - The production smoke test is NOT extended to voting on purpose: votes cannot be cleaned up (append-only triggers, RESTRICT keys), so a voting smoke test must run against a throwaway database, never production.
+- The CI log prints the throwaway JWT keys and ID-hash secret (visible in screenshots too). Harmless, but mask them before the repo goes public.
 
-1. Push the batch and read CI. If red, fix before anything else.
-2. Store and publish trustee signatures with the observer report (limitation 24).
-3. Full ceremony rehearsal on a throwaway database: generate, vote, close, export, sign, count.
-4. Independent security review: `ballot_crypto.py`, `key_split.py`, `signing.py`, `tally.py`, limitation 27, the sealing trigger.
-5. TOTP 2FA; deploy prep; decide on making the repo public (Parked Plans).
+1. Store and publish trustee signatures with the observer report (limitation 24).
+2. Full ceremony rehearsal on a throwaway database: generate, vote, close, export, sign, count.
+3. Independent security review: `ballot_crypto.py`, `key_split.py`, `signing.py`, `tally.py`, limitation 27, the sealing trigger.
+4. TOTP 2FA; deploy prep; decide on making the repo public (Parked Plans).
