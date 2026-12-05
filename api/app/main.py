@@ -10,9 +10,15 @@ from app.api.routes.student_me import router as student_me_router
 from app.api.routes.voting import router as voting_router
 from app.api.routes.observer import router as observer_router
 from app.core.body_limit import BodyLimitMiddleware
+import os
+
+from app.core import prod_guard
 from app.core.config import settings
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.web_policy import docs_urls, parse_cors_origins
+
+if settings.LU_ENV == "production":
+    prod_guard.enforce(settings, os.getenv("LU_RATE_LIMIT_ENABLED"))
 
 app = FastAPI(
     title=settings.APP_NAME,

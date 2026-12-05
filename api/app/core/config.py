@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -7,6 +9,11 @@ class Settings(BaseSettings):
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = False
     DATABASE_URL: str = ""
+
+    # "production" turns on the startup guard (app/core/prod_guard.py) and
+    # switches off every dev-mode convenience. Any other value stops startup,
+    # so a typo cannot silently leave the guard off.
+    LU_ENV: Literal["development", "production"] = "development"
 
     # Interactive API docs. Leave off in production.
     LU_ENABLE_API_DOCS: bool = False

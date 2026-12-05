@@ -217,7 +217,7 @@ def process_student_csv(
     # In dev mode (no Resend API key), we return the plaintext tokens in
     # the response so the admin can test the flow. In production, they
     # will be emailed instead and never appear in the response.
-    dev_mode = not settings.LU_RESEND_API_KEY
+    dev_mode = settings.LU_ENV != "production" and not settings.LU_RESEND_API_KEY
     for member in created_members:
         try:
             token = student_auth_service.issue_activation_token(
