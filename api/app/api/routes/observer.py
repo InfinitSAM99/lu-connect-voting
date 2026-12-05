@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.database import get_db
+from sqlalchemy import text
+from app.core.database import set_tenant
 from app.services import ballot_audit_service as svc
 from app.services.rate_limit_service import rate_limit
 
@@ -20,6 +22,18 @@ class ReceiptCheckRequest(BaseModel):
     receipt: str = Field(min_length=8, max_length=100)
 
 
+def _tenant_from_election(
+    election_id: UUID, db: Session = Depends(get_db)
+) -> None:
+    """RLS: resolve the tenant from the election id before any query.
+    Unknown election -> no tenant -> RLS hides everything."""
+    uid = db.execute(
+        text("SELECT tenant_for_election(:i)"), {"i": election_id}
+    ).scalar()
+    if uid is not None:
+        set_tenant(db, uid)
+
+
 def _fail(exc: svc.VoteError) -> HTTPException:
     return HTTPException(
         status_code=exc.status_code,
@@ -29,7 +43,7 @@ def _fail(exc: svc.VoteError) -> HTTPException:
 
 @router.post(
     "/{election_id}/receipts/check",
-    dependencies=[Depends(rate_limit("receipt_check", 10, 60))],
+    dependencies=[Depends(rate_limit("receipt_check", 10, 60)), Depends(_tenant_from_election)],
     summary="Check that a receipt matches a recorded ballot",
 )
 def check_receipt_route(
@@ -44,7 +58,7 @@ def check_receipt_route(
 
 @router.get(
     "/{election_id}/observer",
-    dependencies=[Depends(rate_limit("observer", 30, 60))],
+    dependencies=[Depends(rate_limit("observer", 30, 60)), Depends(_tenant_from_election)],
     summary="Public ballot fingerprint, available after voting closes",
 )
 def observer_route(election_id: UUID, db: Session = Depends(get_db)) -> dict:
