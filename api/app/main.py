@@ -9,12 +9,15 @@ from app.api.routes.student_me import router as student_me_router
 from app.api.routes.voting import router as voting_router
 from app.api.routes.observer import router as observer_router
 from app.core.config import settings
+from app.core.security_headers import SecurityHeadersMiddleware
 
 app = FastAPI(
     title=settings.APP_NAME,
     description="Backend API for the LU-CONNECT-VOTING platform",
     version=settings.APP_VERSION,
 )
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ----------------------------------------------------------------------
 # Routers

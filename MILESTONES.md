@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-05 (M1c RLS done on test DB; CI green, 230 passed; schema fingerprint script)
+**Last updated:** 2026-12-05 (RLS leak tests cover all 13 tenant tables; CI green, 232 passed; security headers added)
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -19,7 +19,7 @@ This file is the single source of truth for what has been built, what was decide
 - **Stack:** Python 3.12, FastAPI, SQLAlchemy 2.x (sync), Alembic, Pydantic v2, psycopg v3, Neon PostgreSQL, Resend (email), `cryptography` (ballot encryption), Render (deploy target).
 
 ### Verification provenance
-- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push: 230 passed in about 8 min (224 existing + 6 leak tests).
+- **CI (2026-12-05):** GitHub Actions runs the full suite as `lu_app` on every push. Commit `118c83a`: 232 passed; `pip-audit` found no known vulnerabilities. The security headers commit that follows adds 5 tests (expected 237; confirm in CI).
 - **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
 - **Full suite:** 208 tests, 2026-12-04: 207 passed, 1 failed (old test helper), 1 Neon connection error at teardown. After the helper fix the two affected files passed (31).
@@ -281,12 +281,11 @@ Row-Level Security as defense in depth.
 - Policy `tenant_isolation` on `elections` (`b8e3f7a2c5d1`) and 12 more tables (`c9f4a8b3d6e2`).
 - SECURITY DEFINER lookups with pinned `search_path`: `tenant_for_slug`, `tenant_for_election`, `tenant_for_session`, `tenant_for_token`, `tenant_for_admin_email`.
 - Public routes wired: login (slug), activate (token id, in the service), consume-code (admin email; ambiguous email fails closed), refresh (session id, in the service), receipt check and observer (election id, route dependency).
-- Tests: all files pass as `lu_app`; `tests/test_rls_leaks.py` covers 11 of 13 tenant tables.
+- Tests: all files pass as `lu_app`; `tests/test_rls_leaks.py` covers all 13 tenant tables.
 - Test DB password rotated 2026-12-05 after it appeared in a traceback.
 
 **Remaining**
-1. Leak tests for `university_api_keys` and `student_import_batches`.
-2. At deploy: create `lu_app` on production by hand BEFORE applying `a7d2e5b8c1f4`, then switch `DATABASE_URL` (migrations stay on `neondb_owner`).
+1. At deploy: create `lu_app` on production by hand BEFORE applying `a7d2e5b8c1f4`, then switch `DATABASE_URL` (migrations stay on `neondb_owner`).
 
 ### Milestone 2 — Authentication ✅ Complete
 Argon2id, RS256 JWT, OTP and refresh tokens, Resend email, 4 auth endpoints, status check on every request.
@@ -528,11 +527,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-05**
-- M1c done on the test DB; CI green (230 passed). Nothing deployed to production.
+- M1c done on the test DB, leak tests complete; CI green (232 passed at `118c83a`). Nothing deployed to production.
+- Security headers added (`app/core/security_headers.py`, `tests/test_security_headers.py`): HSTS, nosniff, X-Frame-Options, Referrer-Policy, no-store, CSP (not on the docs pages). Starlette's bare 500 for unhandled exceptions does not get them. Confirm CI is green.
 - On the phone, run pytest one file at a time, never while CI runs.
 
-1. Leak tests for `university_api_keys` and `student_import_batches` (needs the model's columns; the model file is under `api/app/models/`).
-2. Security headers.
-3. Find an independent security reviewer: limitation 27 and `ballot_crypto.py`.
-4. Trustee ceremony and counting scripts.
-5. Extend the production smoke test; TOTP 2FA; deploy prep.
+1. Rest of the pre-deploy hardening: API docs off in production, request size limits, strict CORS.
+2. Find an independent security reviewer: limitation 27 and `ballot_crypto.py`.
+3. Trustee ceremony and counting scripts.
+4. Extend the production smoke test; TOTP 2FA; deploy prep.
