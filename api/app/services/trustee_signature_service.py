@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core import signing
-from app.models.voting import ElectionKey, TrusteeSignature
+from app.models.voting import ElectionKey, ElectionResult, TrusteeSignature
 from app.services import ballot_audit_service as audit
 from app.services import election_service as es
 
@@ -33,7 +33,8 @@ def _count(session, election_id, kind, subject) -> int:
     ).scalar_one()
 
 
-def submit(session, *, election_id, university_id, kind: str, line: str) -> dict:
+def submit(session, *, election_id, university_id, kind: str, line: str,
+           subject: str | None = None) -> dict:
     election = es._load_election(
         session, election_id=election_id, university_id=university_id)
     key = session.get(ElectionKey, election_id)
@@ -54,6 +55,14 @@ def submit(session, *, election_id, university_id, kind: str, line: str) -> dict
         # Raises ResultsNotAvailable (409) for an election archived early.
         subject = audit.observer_report(
             session, election_id=election_id)["fingerprint"]
+    elif kind == "result":
+        if election.status not in CLOSE_STATES:
+            raise es.ElectionLocked(
+                "Result signatures are accepted only after voting has closed.")
+        # The subject is the digest of a result that was submitted first.
+        if not subject or session.get(ElectionResult, (election_id, subject)) is None:
+            raise SignatureRejected(
+                "Submit the result first, then sign its digest.")
     else:
         raise SignatureRejected("Unknown signature kind.")
 

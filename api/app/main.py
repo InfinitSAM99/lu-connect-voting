@@ -9,6 +9,8 @@ from app.api.routes.candidates import router as candidates_router
 from app.api.routes.student_me import router as student_me_router
 from app.api.routes.voting import router as voting_router
 from app.api.routes.observer import router as observer_router
+from app.api.routes.audit import router as audit_router
+from app.api.routes.results import router as results_router
 from app.api.routes.trustee_signatures import router as trustee_signatures_router
 from app.core.body_limit import BodyLimitMiddleware
 import os
@@ -52,6 +54,8 @@ app.include_router(student_me_router)
 app.include_router(voting_router)
 app.include_router(observer_router)
 app.include_router(trustee_signatures_router)
+app.include_router(results_router)
+app.include_router(audit_router)
 
 
 # ----------------------------------------------------------------------

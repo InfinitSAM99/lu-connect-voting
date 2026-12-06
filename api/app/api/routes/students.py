@@ -24,6 +24,7 @@ from app.schemas.student import (
     ImportResponse,
     ResendActivationResponse,
 )
+from app.services import audit_log_service
 from app.services.email_service import (
     EmailDeliveryError,
     send_student_magic_link,
@@ -89,6 +90,11 @@ def import_students_route(
             filename=file.filename,
             file_stream=file.file,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            action="students.imported",
+            detail={"batch_id": str(result.batch_id), "rows": result.total,
+                    "imported": result.success, "errors": result.error_count})
         db.commit()
     except ValueError as e:
         db.rollback()

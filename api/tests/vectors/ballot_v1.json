@@ -1,0 +1,21 @@
+{
+  "about": "Ballot format v1. Repeat the steps with the fixed ephemeral key and nonce and you must get sealed_b64 exactly. NEVER reuse a nonce or ephemeral key outside this vector.",
+  "election_id": "11111111-1111-4111-8111-111111111111",
+  "n_positions": 2,
+  "election_public_key_b64": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=",
+  "election_private_key_b64": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "ephemeral_private_key_b64": "ZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4Q=",
+  "nonce_b64": "ycrLzM3Oz9DR0tPU",
+  "aad_utf8": "ballot:11111111-1111-4111-8111-111111111111",
+  "ballot": {
+    "22222222-2222-4222-8222-222222222222": "44444444-4444-4444-8444-444444444444",
+    "33333333-3333-4333-8333-333333333333": null
+  },
+  "canonical_json_utf8": "{\"22222222-2222-4222-8222-222222222222\":\"44444444-4444-4444-8444-444444444444\",\"33333333-3333-4333-8333-333333333333\":null}",
+  "padded_plaintext_length": 1024,
+  "padded_plaintext_sha256": "fc11c1da2026f66d940ae548b0316910b0d592867a61482961faff0fc03685cc",
+  "sealed_length": 1084,
+  "sealed_b64": "VxR2nRFr92Q2rnS8eT0sMK0ZA8WaxSc4BcfiaYtBDDbJysvMzc7P0NHS09SzkVOkGtoSeMH1xULT6d6d8Zf9/vVK4ObXVRpTqayCNwJo0+htA/IBG0ukaDmEqwqBV/DlI8oF0mvnw4a7ZkN1CLntji4bGYbsnBYzYz+XNbivMa6bupyaNcTwTD75fIP5OKI9iEFMHCcssCP6vY4UcrSd/O3Tx42JZ/iooX5D83yHtiH8BPiI2QePU1lyLxAKRZMqcF1wECWjCdnxIP1t97eDwJ4uu29n/QJ+ila8fmDOfxBOxBpliok7qloyhr29rK9GggmV5aQjxKAuW16oQXx6qcCbJs2iYXZLGWZuwVkqYCwjin5YNxoFaRekAQTfr+fre9+Z+z3Xvn20TZR8Bo44hNu9yvke8QE1P+8NtAJQr6WHUF+rpiLkJFC5jRzZOa7drsm+c/zRH8UAnBDDAPnnFHHiWUNJ1++zfEoCcniGEMapm3Cuq6/kZHrcE2b69wRZlaQA/9hrN9jU3hs4BpSuWRCKyRxtftN4BCaQsfLTrbQ1QBt5V/XkMrxdiprugBw0GcXMQ+j7yzAkWcKswiN55Gn+mlSLZ8JF5QID8K3OFAZslWJaJU6bv2Ckw83NgpLcgBU1MHZYHlciCM1bRRMJPp7p0l2MnxFEHcGzyaoiDsFdTiAzPxMynlN5Q4fZDuS34GqdNyOzRU1s8lwUY/E3zFkuJSsxvUdoUXcsiCTjsWJNsFXYwA+ioQ4TiFi7n+rG2Q7ymyw9j8UtsMD3sA+eaxyqBOz6t6Xyq0cegGYncfWXfQ5FRuKOpyCBiQxGlzO39T7k63oGB7v8aLT2WX/xFiiarrdMZSR+mGuDummmaM0RlyZ7zBsYWPJ8owIrp6xeARGzoGhxIPwWTTG6cCyEBDRrzxcUFI+vK2bvO0EtGQ0ivjjavqAXcTFzKX775hCEC4x0D9xxZgX+CeoMLogktHoUJxr+8OgzTsi/PVDy71VnWQw+MXd/vxLDcvdNff4Z93+GVyG3dBjF5BIoopyMoxdd9oXV0rZLodPCqrpstAt8VX27d80G9KyK1YfUI+xwiV+HnXwPy5I0OdOzkEikgRdTZ9JurNTui/3fWXYfXCgVDfc0HwX6ojivagCdK/53hfceYBPshFgN+haLRvrTldT1vl2SP7Q8GRtNePQrxLV3Fgqx5fBQ8hOiBEXakkO0OSAbHN3ySDG5R7C4pX0JtV72gkfTgU3fo41fvx01QHJOCKN2AcTItsG8rezK2UdJIXbkiMMK0qLmnXVxC11y6oTluFKUICX4c5dClXT1/UZOB+eYdyBqK61kDxkLZbapLZ9j+wjv7k7m3xXVx/8O5qIAybu+2TBYPF3Z336WHf72Dn6bcN/EhQ0KXW7nXZGXoSCh1Eh85O0IYYB+2VCJ91t6ekTAGu3JAr35IQ==",
+  "kdf": "HKDF-SHA256, salt none, info = b'lu-vote-v2' + ephemeral_public + recipient_public, 32 bytes",
+  "cipher": "AES-256-GCM, 12-byte nonce, AAD as above, output = ephemeral_public(32) | nonce(12) | ciphertext+tag"
+}

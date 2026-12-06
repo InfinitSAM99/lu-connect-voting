@@ -81,3 +81,21 @@ class TrusteeSignature(Base):
     __table_args__ = (
         PrimaryKeyConstraint("election_id", "kind", "trustee", "subject"),
     )
+
+
+class ElectionResult(Base):
+    """A submitted tally result (totals only). Append-only. Trustees sign its
+    digest; certification needs two signatures on one digest."""
+    __tablename__ = "election_results"
+
+    election_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("elections.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    digest: Mapped[str] = mapped_column(Text, nullable=False)
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (PrimaryKeyConstraint("election_id", "digest"),)

@@ -150,7 +150,11 @@ def run_tally(args) -> int:
             print("STOP: recovered key does not match the election's public "
                   "key.", file=sys.stderr)
             return 3
-        result = tally.tally(args.election_id, priv, ciphertexts)
+        structure = json.loads(args.structure.read_text())
+        result = tally.tally(args.election_id, priv, ciphertexts, structure)
+        result["observer_fingerprint"] = args.observer_fingerprint
+        print("Result digest (trustees sign this with --kind result): "
+              + tally.result_digest(result), file=sys.stderr)
     except (key_split.ShareError, signing.SignatureError, tally.TallyError,
             ValueError, OSError) as exc:
         print(f"STOP: {exc}", file=sys.stderr)
@@ -170,6 +174,7 @@ def main(argv=None) -> int:
     t.add_argument("--observer-fingerprint", required=True)
     t.add_argument("--public-key", required=True)
     t.add_argument("--public-json", type=Path, required=True)
+    t.add_argument("--structure", type=Path, required=True)
     t.add_argument("--signatures", type=Path, nargs="+", required=True)
     t.add_argument("--shares", type=Path, nargs="+", required=True)
     sg = sub.add_parser("sign")
@@ -177,7 +182,7 @@ def main(argv=None) -> int:
     sg.add_argument("--election-id", required=True)
     sg.add_argument("--observer-fingerprint", "--fingerprint",
                     dest="observer_fingerprint", required=True)
-    sg.add_argument("--kind", choices=("close", "key"), default="close")
+    sg.add_argument("--kind", choices=("close", "key", "result"), default="close")
     sg.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
     if args.cmd == "generate":

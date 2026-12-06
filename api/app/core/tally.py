@@ -47,38 +47,77 @@ def read_ballots(lines) -> list[bytes]:
     return out
 
 
+def result_digest(result: dict) -> str:
+    """What trustees sign for a result: sha256 of its canonical JSON."""
+    data = json.dumps(result, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _positions(structure: dict) -> dict[str, tuple[bool, frozenset]]:
+    try:
+        return {
+            str(pid): (bool(info["required"]), frozenset(map(str, info["candidates"])))
+            for pid, info in structure["positions"].items()
+        }
+    except (KeyError, TypeError, AttributeError):
+        raise TallyError("structure file is not valid")
+
+
+def _check_ballot(ballot, positions) -> None:
+    """Whole-ballot rule: every position present, each pick null (only if the
+    position is optional) or an approved candidate of that position."""
+    if not isinstance(ballot, dict) or set(ballot) != set(positions):
+        raise TallyError("ballot does not match the election")
+    for pid, pick in ballot.items():
+        required, candidates = positions[pid]
+        if pick is None:
+            if required:
+                raise TallyError("required position left empty")
+        elif not isinstance(pick, str) or pick not in candidates:
+            raise TallyError("not a candidate of this position")
+
+
 def tally(election_id, private_key: X25519PrivateKey,
-          ciphertexts: list[bytes]) -> dict:
-    """Totals per position. Raises TallyError if any ballot is bad."""
+          ciphertexts: list[bytes], structure: dict) -> dict:
+    """
+    Totals per position. Phones seal their own ballots, so a ballot may be
+    garbage or name someone who is not a candidate: such a ballot is SPOILED
+    (counted as spoiled, never counted for anyone, never identified). A wrong
+    key is still fatal: the key must match the election's public key.
+    structure: {"public_key": b64, "positions": {pid: {"required": bool,
+    "candidates": [candidate ids]}}} from export_ballots.py.
+    """
+    positions = _positions(structure)
+    mine = base64.b64encode(private_key.public_key().public_bytes_raw()).decode()
+    if mine != structure.get("public_key"):
+        raise TallyError("key does not match the election key")
     order = list(ciphertexts)
     secrets.SystemRandom().shuffle(order)
     aad = ballot_crypto.context("ballot", election_id)
-    counts: dict[str, Counter] = {}
+    counts = {pid: Counter({c: 0 for c in cands})
+              for pid, (_, cands) in positions.items()}
     skipped: Counter = Counter()
-    bad = 0
+    valid = spoiled = 0
     for blob in order:
         try:
             ballot = json.loads(unpad(ballot_crypto.open_sealed(private_key, blob, aad)))
-            if not isinstance(ballot, dict):
-                raise TallyError("ballot is not a map")
-            for pos, pick in ballot.items():
-                if pick is None:
-                    skipped[pos] += 1
-                elif isinstance(pick, str):
-                    counts.setdefault(pos, Counter())[pick] += 1
-                else:
-                    raise TallyError("ballot has a bad choice")
-                counts.setdefault(pos, Counter())
+            _check_ballot(ballot, positions)
         except Exception:
-            bad += 1
-    if bad:
-        # Never say which ballot, only how many.
-        raise TallyError(f"{bad} of {len(order)} ballots could not be opened")
+            spoiled += 1
+            continue
+        valid += 1
+        for pid, pick in ballot.items():
+            if pick is None:
+                skipped[pid] += 1
+            else:
+                counts[pid][pick] += 1
     return {
         "election_id": str(election_id),
         "ballots": len(order),
+        "valid": valid,
+        "spoiled": spoiled,
         "positions": {
-            pos: {"candidates": dict(sorted(c.items())), "skipped": skipped[pos]}
-            for pos, c in sorted(counts.items())
+            pid: {"candidates": dict(sorted(c.items())), "skipped": skipped[pid]}
+            for pid, c in sorted(counts.items())
         },
     }

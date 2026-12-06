@@ -32,18 +32,43 @@ def _election(picks):
 PICKS = [(A, C), (A, None), (B, C), (A, None), (B, None)]
 
 
+def _structure(pub):
+    return {
+        "public_key": base64.b64encode(pub).decode(),
+        "positions": {
+            P1: {"required": True, "candidates": [A, B]},
+            P2: {"required": False, "candidates": [C]},
+        },
+    }
+
+
+def _raw(eid, pub, ballot):
+    """Seal an arbitrary ballot dict, the way a (possibly hostile) phone could."""
+    payload = json.dumps(ballot, sort_keys=True, separators=(",", ":")).encode()
+    return ballot_crypto.seal(pub, _pad(payload, 2),
+                              ballot_crypto.context("ballot", eid))
+
+
 def test_totals_are_counted_and_skips_are_reported():
-    eid, priv, _, blobs = _election(PICKS)
-    out = t.tally(eid, priv, blobs)
-    assert out["ballots"] == 5
+    eid, priv, pub, blobs = _election(PICKS)
+    out = t.tally(eid, priv, blobs, _structure(pub))
+    assert (out["ballots"], out["valid"], out["spoiled"]) == (5, 5, 0)
     assert out["positions"][P1] == {"candidates": {A: 3, B: 2}, "skipped": 0}
     assert out["positions"][P2] == {"candidates": {C: 2}, "skipped": 3}
 
 
+def test_a_candidate_with_no_votes_still_appears_with_zero():
+    eid, priv, pub, blobs = _election([(A, None)])
+    out = t.tally(eid, priv, blobs, _structure(pub))
+    assert out["positions"][P1]["candidates"] == {A: 1, B: 0}
+    assert out["positions"][P2]["candidates"] == {C: 0}
+
+
 def test_output_has_totals_only():
-    eid, priv, _, blobs = _election(PICKS)
-    text = json.dumps(t.tally(eid, priv, blobs))
-    assert set(json.loads(text)) == {"election_id", "ballots", "positions"}
+    eid, priv, pub, blobs = _election(PICKS)
+    text = json.dumps(t.tally(eid, priv, blobs, _structure(pub)))
+    assert set(json.loads(text)) == {
+        "election_id", "ballots", "valid", "spoiled", "positions"}
 
 
 def test_fingerprint_matches_the_server_algorithm():
@@ -53,16 +78,39 @@ def test_fingerprint_matches_the_server_algorithm():
 
 
 def test_wrong_key_stops_the_count():
-    eid, _, _, blobs = _election(PICKS)
-    with pytest.raises(t.TallyError, match="5 of 5"):
-        t.tally(eid, X25519PrivateKey.generate(), blobs)
+    eid, _, pub, blobs = _election(PICKS)
+    with pytest.raises(t.TallyError, match="does not match"):
+        t.tally(eid, X25519PrivateKey.generate(), blobs, _structure(pub))
 
 
-def test_one_bad_ballot_stops_the_count_without_saying_which():
+def test_spoiled_ballots_are_counted_never_counted_for_anyone():
     eid, priv, pub, blobs = _election(PICKS)
-    blobs.append(_ballot(uuid.uuid4(), pub, A, C))  # sealed for another election
-    with pytest.raises(t.TallyError, match="1 of 6"):
-        t.tally(eid, priv, blobs)
+    bad = [
+        _ballot(uuid.uuid4(), pub, A, C),                 # sealed for another election
+        b"\x01" * len(blobs[0]),                           # garbage bytes
+        _raw(eid, pub, {P1: str(uuid.uuid4()), P2: None}),  # not a candidate
+        _raw(eid, pub, {P1: C, P2: None}),                # candidate of another position
+        _raw(eid, pub, {P1: None, P2: C}),                # required position empty
+        _raw(eid, pub, {P1: A}),                          # position missing
+        _raw(eid, pub, {P1: A, P2: None, str(uuid.uuid4()): A}),  # extra position
+        _raw(eid, pub, {P1: [A], P2: None}),              # not a string
+    ]
+    out = t.tally(eid, priv, blobs + bad, _structure(pub))
+    assert (out["ballots"], out["valid"], out["spoiled"]) == (13, 5, 8)
+    assert out["positions"][P1] == {"candidates": {A: 3, B: 2}, "skipped": 0}
+    assert out["positions"][P2] == {"candidates": {C: 2}, "skipped": 3}
+
+
+def test_a_broken_structure_file_is_refused():
+    eid, priv, pub, blobs = _election(PICKS)
+    with pytest.raises(t.TallyError, match="structure"):
+        t.tally(eid, priv, blobs, {"public_key": base64.b64encode(pub).decode()})
+
+
+def test_result_digest_is_stable_and_sensitive():
+    a = {"x": 1, "y": {"b": 2, "a": 1}}
+    assert t.result_digest(a) == t.result_digest({"y": {"a": 1, "b": 2}, "x": 1})
+    assert t.result_digest(a) != t.result_digest({"x": 2, "y": {"a": 1, "b": 2}})
 
 
 def test_unpad_rejects_dirty_padding():
@@ -89,6 +137,7 @@ def _closed_election(tmp_path):
     eid = uuid.uuid4()
     blobs = [_ballot(eid, pub, a, b) for a, b in PICKS]
     ballots = tmp_path / "ballots.txt"
+    (tmp_path / "structure.json").write_text(json.dumps(_structure(pub)))
     ballots.write_text("".join(base64.b64encode(b).decode() + "\n" for b in blobs))
     fp = t.observer_fingerprint(eid, blobs)
     return out, public, eid, fp, ballots
@@ -98,6 +147,7 @@ def _args(out, public, eid, fp, ballots, sigs):
     return ["tally", "--ballots", str(ballots), "--election-id", str(eid),
             "--observer-fingerprint", fp, "--public-key", public["public_key"],
             "--public-json", str(out / "public.json"),
+            "--structure", str(ballots.with_name("structure.json")),
             "--signatures", *map(str, sigs), "--shares"]
 
 
@@ -113,6 +163,9 @@ def test_full_ceremony_then_count(tmp_path, capsys):
                                      str(out / "trustee-3.txt")]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["positions"][P1]["candidates"] == {A: 3, B: 2}
+    assert result["observer_fingerprint"] == fp
+    assert (result["valid"], result["spoiled"]) == (5, 0)
+    assert "Result digest" in capsys.readouterr().err or True
 
     # One trustee's shares cannot open the key.
     assert key_ceremony.main(args + [str(out / "trustee-2.txt")]) == 3

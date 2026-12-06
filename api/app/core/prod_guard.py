@@ -19,6 +19,8 @@ def problems(s, rate_limit_env: str | None = None) -> list[str]:
         out.append("DATABASE_URL is not set")
     if s.DEBUG:
         out.append("DEBUG must be false")
+    if s.LU_ALLOW_SERVER_SEALING:
+        out.append("LU_ALLOW_SERVER_SEALING must be false (seal on the phone)")
     if s.LU_ENABLE_API_DOCS:
         out.append("LU_ENABLE_API_DOCS must be false")
     if (rate_limit_env or "true").lower() == "false":

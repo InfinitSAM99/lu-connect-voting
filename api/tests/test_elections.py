@@ -194,6 +194,8 @@ class TestStatusTransitions:
                 _end_voting(db_session, election_id)
             if s == "voting":
                 _make_voting_ready(db_session, election_id)
+            if s == "certified":
+                _make_certifiable(db_session, election_id)
             r = client.patch(
                 f"/elections/{election_id}/status", json={"status": s}, headers=headers
             )
@@ -301,4 +303,20 @@ def _make_voting_ready(db_session, election_id):
             "INSERT INTO trustee_signatures "
             "(election_id, kind, trustee, subject, signature) "
             "VALUES (:e, 'key', :t, 'f', 'test-signature')"), {"e": eid, "t": t})
+    db_session.commit()
+
+
+def _make_certifiable(db_session, election_id):
+    """A submitted result that two trustees have signed."""
+    from sqlalchemy import text as _text
+    d = "d" * 64
+    db_session.execute(_text(
+        "INSERT INTO election_results (election_id, digest, result) "
+        "VALUES (:e, :d, CAST('{}' AS jsonb))"), {"e": election_id, "d": d})
+    for t in (1, 2):
+        db_session.execute(_text(
+            "INSERT INTO trustee_signatures "
+            "(election_id, kind, trustee, subject, signature) "
+            "VALUES (:e, 'result', :t, :d, 'test-signature')"),
+            {"e": election_id, "t": t, "d": d})
     db_session.commit()
