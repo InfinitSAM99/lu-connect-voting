@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-06. CI green at **369 passed** on `main` (M7 merged in `b9ae813`). The M7 wrap-up patch (`m7-wrapup.patch`: audit gaps and candidate snapshot, +5 tests) is written and applies cleanly; its CI count is **not yet recorded** (expect 374). Nothing deployed to production.
+**Last updated:** 2026-12-06. CI green at **374 passed** on `main` (`c42d004`: M7 backend plus the audit and candidate-snapshot wrap-up). Nothing deployed to production.
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -20,6 +20,7 @@ This file is the single source of truth for what has been built, what was decide
 
 ### Verification provenance
 - **CI history:** GitHub Actions runs the full suite as `lu_app` on every push to `main` and on pull requests. `118c83a`: 232 passed. `8e8e5d2`: 237. `dac581a`: 253 passed, `pip-audit` found no known vulnerabilities. `33382de` (seal guard, `key_split`, `tally`, ceremony and export scripts): 285 passed, 1 failed (`test_seal_refuses_to_run_if_rls_applies_to_its_owner`). Cause: migration `d1e5a9c3b7f4` had been edited to add the RLS guard after it was already applied to the shared test database, so that database kept the old `seal_ballot_box()`. Fixed by new migration `a4f7c1d9e3b6` (CREATE OR REPLACE of both seal functions), a test that hands the function to `lu_app`, and `test_seal_function_current.py` (checks the live function body): **288 passed**. Then the signing keys and student-endpoints batch (`ae1bab2`, `b738e54`): **304 passed**, no failures. Then the closing batch (`e30140e` .. `b2cae45`, housekeeping `acec8e9`, `51da78c`): **331 passed**, no failures (2026-12-06).
+- **M7 wrap-up, CI green (374), 2026-12-06** (`c42d004`): audit entries for admin invites, revocations and student activation resends, candidate snapshot at voting-open, 5 new tests.
 - **M7 backend, CI green (369), 2026-12-06:** the three `backend-m7.mbox` patches (phone-side sealing, results and certification, audit log) merged into `main` as `b9ae813`. The first run had 368 passed and 1 failed (`test_audit_log.py::test_paging_goes_newest_first`: the test created elections named `E0`..`E2`, below the 3-character minimum, so the create call returned 422; test bug, product code correct). Fixed by naming them `Election n`; the rerun passed 369. Gain over the closing batch: 38 tests.
 - **Closing batch, CI green (331):** `e30140e` (one-time code row lock), `7d181dc` (production guard), `1858b05` (https photo URL), `d9cff29` (key attestation, stored and published signatures, public key page, migration `b3d7a1f5c9e2`), `b2cae45` (tests for the OTP race, production guard and photo URL), then two housekeeping commits (`acec8e9`, `51da78c`). Because the suite runs `alembic upgrade head` on the test DB, `b3d7a1f5c9e2` is applied there.
 - **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. Re-run after `b3d7a1f5c9e2` is applied anywhere. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
@@ -274,7 +275,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 
 ### Test Coverage
 
-**Last CI count: 369 passed** (2026-12-06, M7 included; 331 before M7, 304 before the closing batch). The M7 batch added `test_sealed_vote.py`, `test_ballot_vector.py`, `test_results.py`, `test_audit_log.py`, new cases in `test_tally.py` and `test_elections.py`, and `trustee_signatures` / `election_results` / `audit_log` rows in `test_rls_leaks.py`. Static count of test functions: 287 at `7eddd80`, 315 with M7 (parametrized tests expand it to the CI number).
+**Last CI count: 374 passed** (2026-12-06, M7 and its wrap-up included; 369 before the wrap-up, 331 before M7, 304 before the closing batch). The M7 batch added `test_sealed_vote.py`, `test_ballot_vector.py`, `test_results.py`, `test_audit_log.py`, new cases in `test_tally.py` and `test_elections.py`, and `trustee_signatures` / `election_results` / `audit_log` rows in `test_rls_leaks.py`. Static count of test functions: 287 at `7eddd80`, 315 with M7 (parametrized tests expand it to the CI number).
 
 Files, newest first:
 - Closing batch (2026-12-06): tests for the one-time code race, the production guard and https photo URLs (`b2cae45`); trustee signature tests (key attestation, stored and published signatures, public key page) with `d9cff29`.
@@ -395,7 +396,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 4. Client-side sealing: server side DONE in M7 (`/vote/sealed`, format v1, test vector, production guard); the phone app side comes with M8.
 5. Deploy prep (see "Before deploy").
 
-### Milestone 7 — Results & Auditing 🟩 Built; wrap-up patch awaiting CI; rehearsal and review pending
+### Milestone 7 — Results & Auditing ✅ Built and merged (CI 374); live rehearsal and independent review still to do
 
 **Built**
 - Phone-side sealing: `POST /elections/{id}/vote/sealed`, ballot format v1 with a fixed test vector, `LU_ALLOW_SERVER_SEALING` (production guard forces it off), tally counts spoiled ballots instead of stopping.
@@ -403,7 +404,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 - Audit log: append-only per university table, `GET /audit`, wired into election, position, candidate, student import, signature and result actions. Migration `d5f9c3b7e1a2`.
 
 **Remaining**
-1. ~~Get the patches into `main`~~ — done (`b9ae813`, CI 369). Apply the wrap-up patch and record its CI count: `git am --3way m7-wrapup.patch` (audit gaps for admin invites, revocations and activation resends; candidate snapshot at voting-open; 5 new tests). Remove the patch bundles from the repo if still tracked: `git rm --cached backend-m7.mbox voting-final.mbox` (done in `e84d694`).
+1. ~~Get the patches into `main`~~ — done (`b9ae813`, CI 369). ~~Wrap-up (audit gaps, candidate snapshot)~~ — done (`c42d004`, CI 374). Patch bundles removed from the repo in `e84d694`.
 2. Rehearse the full flow with results: generate, key signatures, vote (sealed), close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page. Tests cover the pieces; a live run has not happened.
 3. Not audited on purpose: student login and session events (student data; the log keeps no student details). Key upload and test were already audited (`key.uploaded`, `key.tested`).
 4. Independent review of the result checks and certification gate (`result_service.py`) together with the crypto files.
@@ -638,11 +639,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-06**
-- `main` is green at 369 passed with M7 in (`b9ae813`). The wrap-up patch (`m7-wrapup.patch`, +5 tests, expect 374) still has to be applied and its CI count recorded. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
+- `main` is at `c42d004`, CI green at 374 passed. M1 to M7 are built. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
 - The CI log prints the throwaway JWT keys and ID-hash secret. Harmless, but mask them before the repo goes public.
+- Production voting is impossible until the phone app seals ballots (server sealing is forced off in production).
 
-1. Apply `m7-wrapup.patch`, push to `main`, record the CI count here.
+1. Student app (M8): Expo, design system, ballot sealing module checked against `api/tests/vectors/ballot_v1.json`, then login, election list, ballot, receipt.
 2. Full ceremony rehearsal with sealed votes and results on a throwaway database.
-3. Student app (M8) with phone-side sealing and the ballot vector test; production voting needs it.
-4. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
-5. TOTP 2FA, deploy prep, decide on making the repo public.
+3. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
+4. TOTP 2FA, deploy prep, decide on making the repo public.
