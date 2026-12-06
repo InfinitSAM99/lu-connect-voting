@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-06. CI green at **331 passed** on `main` at `7eddd80` (code as of `51da78c`). The M7 backend (`backend-m7.mbox`, 3 patches: phone-side sealing, results and certification, audit log) is written and applies cleanly but its CI count is **not yet recorded**; expect about 28 more tests. Nothing deployed to production.
+**Last updated:** 2026-12-06. CI green at **369 passed** on `main` (M7 backend merged in `b9ae813`, audit paging test fix after it). Nothing deployed to production.
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -11,8 +11,8 @@ This file is the single source of truth for what has been built, what was decide
 ## Current State (as of 2026-12-06)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Thirteen newer migrations are NOT applied** (eleven through `b3d7a1f5c9e2`, plus the two M7 migrations; see "Before deploy").
-- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it should be at head `d5f9c3b7e1a2` once the M7 patches are in `main` (`b3d7a1f5c9e2` before; confirm with `alembic heads` and `alembic current` against the test URL). The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Thirteen newer migrations are NOT applied** (see "Before deploy").
+- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `d5f9c3b7e1a2` since the M7 CI run (confirm with `alembic current` against the test URL). The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** `main` is the working branch, all work pushed (`origin/main` = `51da78c`). The branch `claude/seal-ballot-box` was merged in `c7a81d1`; delete it on GitHub if it still exists. The repository is private for now (a public-release checklist is under Parked Plans).
 - **Runtime environment:** Android + Termux + `proot-distro` Ubuntu, Python 3.12, venv at `api/.venv`.
@@ -20,6 +20,7 @@ This file is the single source of truth for what has been built, what was decide
 
 ### Verification provenance
 - **CI history:** GitHub Actions runs the full suite as `lu_app` on every push to `main` and on pull requests. `118c83a`: 232 passed. `8e8e5d2`: 237. `dac581a`: 253 passed, `pip-audit` found no known vulnerabilities. `33382de` (seal guard, `key_split`, `tally`, ceremony and export scripts): 285 passed, 1 failed (`test_seal_refuses_to_run_if_rls_applies_to_its_owner`). Cause: migration `d1e5a9c3b7f4` had been edited to add the RLS guard after it was already applied to the shared test database, so that database kept the old `seal_ballot_box()`. Fixed by new migration `a4f7c1d9e3b6` (CREATE OR REPLACE of both seal functions), a test that hands the function to `lu_app`, and `test_seal_function_current.py` (checks the live function body): **288 passed**. Then the signing keys and student-endpoints batch (`ae1bab2`, `b738e54`): **304 passed**, no failures. Then the closing batch (`e30140e` .. `b2cae45`, housekeeping `acec8e9`, `51da78c`): **331 passed**, no failures (2026-12-06).
+- **M7 backend, CI green (369), 2026-12-06:** the three `backend-m7.mbox` patches (phone-side sealing, results and certification, audit log) merged into `main` as `b9ae813`. The first run had 368 passed and 1 failed (`test_audit_log.py::test_paging_goes_newest_first`: the test created elections named `E0`..`E2`, below the 3-character minimum, so the create call returned 422; test bug, product code correct). Fixed by naming them `Election n`; the rerun passed 369. Gain over the closing batch: 38 tests.
 - **Closing batch, CI green (331):** `e30140e` (one-time code row lock), `7d181dc` (production guard), `1858b05` (https photo URL), `d9cff29` (key attestation, stored and published signatures, public key page, migration `b3d7a1f5c9e2`), `b2cae45` (tests for the OTP race, production guard and photo URL), then two housekeeping commits (`acec8e9`, `51da78c`). Because the suite runs `alembic upgrade head` on the test DB, `b3d7a1f5c9e2` is applied there.
 - **Schema fingerprint 2026-12-05** (`api/scripts/schema_fingerprint.py`): production is an exact prefix of the test DB; the only differences are objects from the unapplied migrations. Re-run after `b3d7a1f5c9e2` is applied anywhere. `forbid_vote_change` is attached as `trg_ballots_append_only` and `trg_voter_participation_append_only`.
 - **As lu_app (2026-12-05):** all test files pass one at a time with `LU_TEST_AS_APP_ROLE=true`: 224 tests plus 6 new leak tests (230). `test_security` has 24 tests, not 33.
@@ -28,12 +29,12 @@ This file is the single source of truth for what has been built, what was decide
 
 ### Database Schema
 
-**18 tables** (17 application tables + `alembic_version`), once the M7 migrations are applied:
+**18 tables** (17 application tables + `alembic_version`):
 `universities`, `elections`, `election_positions`, `candidates`, `university_members`, `admin_invitation_codes`, `admin_sessions`, `university_api_keys`, `student_import_batches`, `student_auth_tokens`, `election_keys`, `voter_participation`, `ballots`, `rate_limit_hits`, `trustee_signatures`, `election_results`, `audit_log`, `alembic_version`.
 
 (Production currently has the first 10 plus `alembic_version` = 11 tables.)
 
-**Migration chain** (linear, 18 migrations once M7 is in, head = `d5f9c3b7e1a2`; confirmed single head in the repo zip at `7eddd80`: `b3d7a1f5c9e2`, and `d5f9c3b7e1a2` after applying the patches):
+**Migration chain** (linear, 18 migrations, head = `d5f9c3b7e1a2`; single head confirmed from the migration files):
 
 ```
 <base>
@@ -272,7 +273,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 
 ### Test Coverage
 
-**Last CI count: 331 passed** (2026-12-06, closing batch included; 304 before it, so the closing batch added 27 tests). The M7 patches add `test_sealed_vote.py`, `test_ballot_vector.py`, `test_results.py`, `test_audit_log.py`, new cases in `test_tally.py` and `test_elections.py`, and `trustee_signatures` / `election_results` / `audit_log` rows in `test_rls_leaks.py`. Static count of test functions in the zip: 287 at `7eddd80`, 315 with M7. Record the new CI number here.
+**Last CI count: 369 passed** (2026-12-06, M7 included; 331 before M7, 304 before the closing batch). The M7 batch added `test_sealed_vote.py`, `test_ballot_vector.py`, `test_results.py`, `test_audit_log.py`, new cases in `test_tally.py` and `test_elections.py`, and `trustee_signatures` / `election_results` / `audit_log` rows in `test_rls_leaks.py`. Static count of test functions: 287 at `7eddd80`, 315 with M7 (parametrized tests expand it to the CI number).
 
 Files, newest first:
 - Closing batch (2026-12-06): tests for the one-time code race, the production guard and https photo URLs (`b2cae45`); trustee signature tests (key attestation, stored and published signatures, public key page) with `d9cff29`.
@@ -285,7 +286,7 @@ Test-suite notes:
 - Rate limiting is switched off by default in tests (`LU_RATE_LIMIT_ENABLED=false`, autouse fixture); the rate-limit tests turn it on.
 - Because content is frozen from `scheduled`, test helpers must seed positions and candidates while the election is draft/nominations and then move it forward.
 - `pool_pre_ping` is on for the test engine (Neon connections drop sometimes).
-- Starlette prints a harmless `httpx` deprecation warning.
+- Starlette prints a harmless `httpx` deprecation warning, and a second one for `HTTP_422_UNPROCESSABLE_ENTITY` (use `HTTP_422_UNPROCESSABLE_CONTENT` when convenient).
 
 **Coverage** (one older run at 119 tests): 88%. Re-measure after M6. **Mutation check** (older): 7 of 8 mutations caught.
 
@@ -393,7 +394,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 4. Client-side sealing: server side DONE in M7 (`/vote/sealed`, format v1, test vector, production guard); the phone app side comes with M8.
 5. Deploy prep (see "Before deploy").
 
-### Milestone 7 — Results & Auditing 🟨 Backend built (3 patches, `backend-m7.mbox`), CI and review pending
+### Milestone 7 — Results & Auditing 🟩 Backend done and merged (CI 369); rehearsal and review pending
 
 **Built**
 - Phone-side sealing: `POST /elections/{id}/vote/sealed`, ballot format v1 with a fixed test vector, `LU_ALLOW_SERVER_SEALING` (production guard forces it off), tally counts spoiled ballots instead of stopping.
@@ -401,7 +402,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 - Audit log: append-only per university table, `GET /audit`, wired into election, position, candidate, student import, signature and result actions. Migration `d5f9c3b7e1a2`.
 
 **Remaining**
-1. Get the patches into `main` and record the CI count (`git am --3way --exclude=MILESTONES.md backend-m7.mbox` applies cleanly on `7eddd80`).
+1. ~~Get the patches into `main`~~ — done (`b9ae813`, CI 369). Remove the patch bundles from the repo: `git rm --cached backend-m7.mbox voting-final.mbox`.
 2. Rehearse the full flow with results: generate, key signatures, vote (sealed), close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page.
 3. Audit gaps: admin invites and revocations, key upload and verification, student resend-activation and student session events are not in the log as far as the code shows.
 4. Independent review of the result checks and certification gate (`result_service.py`) together with the crypto files.
@@ -637,11 +638,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-06**
-- `main` is at `7eddd80` with CI green at 331. The M7 backend is in `backend-m7.mbox` (3 patches) and applies cleanly on top; if it is already pushed, record its CI count in this file. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
+- `main` is green at 369 passed with M7 in. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
 - The CI log prints the throwaway JWT keys and ID-hash secret. Harmless, but mask them before the repo goes public.
+- The branch `m7-backend` can be deleted on GitHub (merged).
 
-1. Get M7 into `main`, record the CI count, confirm `alembic heads` = `d5f9c3b7e1a2` and the test DB is at head.
-2. Full ceremony rehearsal with sealed votes and results on a throwaway database.
-3. Student app (M8) with phone-side sealing and the ballot vector test.
-4. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
-5. Audit gaps (invites, revocations, key upload), TOTP 2FA, deploy prep, decide on making the repo public.
+1. Full ceremony rehearsal with sealed votes and results on a throwaway database (generate, key signatures, vote, close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page).
+2. Student app (M8) with phone-side sealing and the ballot vector test; production voting needs it.
+3. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
+4. Audit gaps (invites, revocations, key upload), TOTP 2FA, deploy prep, decide on making the repo public.
