@@ -28,8 +28,10 @@ _PUBLIC_STATES = ("scheduled", "voting", "closed", "certified", "archived")
 
 
 class SignatureSubmit(BaseModel):
-    kind: Literal["key", "close"]
+    kind: Literal["key", "close", "result"]
     signature: str = Field(min_length=10, max_length=400)
+    # Only for kind "result": the digest of the submitted result being signed.
+    subject: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
 
 
 def _http(exc: Exception) -> HTTPException:
@@ -62,7 +64,7 @@ def submit_signature_route(
     try:
         result = svc.submit(
             db, election_id=election_id, university_id=caller.university_id,
-            kind=body.kind, line=body.signature)
+            kind=body.kind, line=body.signature, subject=body.subject)
         db.commit()
         return result
     except (es.ElectionError, audit.VoteError) as exc:

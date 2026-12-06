@@ -30,5 +30,5 @@ __all__ = [
     "StudentAuthToken",
 ]
 
-from app.models.voting import ElectionKey, VoterParticipation, Ballot, TrusteeSignature
-__all__ += ["ElectionKey", "VoterParticipation", "Ballot", "TrusteeSignature"]
+from app.models.voting import ElectionKey, VoterParticipation, Ballot, TrusteeSignature, ElectionResult
+__all__ += ["ElectionKey", "VoterParticipation", "Ballot", "TrusteeSignature", "ElectionResult"]

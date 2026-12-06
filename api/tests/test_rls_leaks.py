@@ -50,6 +50,8 @@ def _seed(db, uni_id):
         "INSERT INTO election_keys (election_id, public_key, fingerprint) "
         "VALUES (:eid, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', "
         "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')",
+        "INSERT INTO election_results (election_id, digest, result) "
+        "VALUES (:eid, :rh, CAST('{}' AS jsonb))",
         "INSERT INTO trustee_signatures (election_id, kind, trustee, "
         "subject, signature) VALUES (:eid, 'key', 1, :h1, 'sig')",
         "INSERT INTO voter_participation (election_id, member_id) "
@@ -75,6 +77,7 @@ def _seed(db, uni_id):
         "student_auth_tokens": ("id", tid),
         "election_keys": ("election_id", eid),
         "trustee_signatures": ("election_id", eid),
+        "election_results": ("election_id", eid),
         "voter_participation": ("election_id", eid),
         "ballots": ("election_id", eid),
         "university_api_keys": ("id", kid),

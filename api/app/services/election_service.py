@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.models.election import Candidate, Election, ElectionPosition
 from app.models.voting import ElectionKey, TrusteeSignature
+from app.services import result_query
 from app.schemas.election import ElectionCreateRequest, PositionCreateRequest
 
 logger = logging.getLogger(__name__)
@@ -168,6 +169,11 @@ def update_election_status(
 
     if new_status == "voting":
         _require_ready_for_voting(session, election)
+
+    if new_status == "certified" and result_query.signed_digest(
+            session, election.id) is None:
+        raise ElectionNotReady(
+            "Submit the result and have two trustees sign its digest first.")
 
     old_status = election.status
     election.status = new_status
