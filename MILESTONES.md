@@ -405,7 +405,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 
 **Remaining**
 1. ~~Get the patches into `main`~~ — done (`b9ae813`, CI 369). ~~Wrap-up (audit gaps, candidate snapshot)~~ — done (`c42d004`, CI 374). Patch bundles removed from the repo in `e84d694`.
-2. Rehearse the full flow with results: generate, key signatures, vote (sealed), close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page. Tests cover the pieces; a live run has not happened.
+2. Run the rehearsal: `api/scripts/rehearsal.py` (patch `rehearsal.patch`, runbook `docs/REHEARSAL.md`) runs a whole election with the real scripts and app on a throwaway database: ceremony, activation, sealed votes, real wait to `ends_at`, close and sealing, observer, close signatures, export, tally, result, result signatures, certify, public results, audit log, with PASS/FAIL checks. Written, NOT yet run. Needs a separate Neon project with `alembic upgrade head`; the only shortcut is setting the dates by SQL before voting opens.
 3. Not audited on purpose: student login and session events (student data; the log keeps no student details). Key upload and test were already audited (`key.uploaded`, `key.tested`).
 4. Independent review of the result checks and certification gate (`result_service.py`) together with the crypto files.
 
@@ -644,6 +644,6 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 - Production voting is impossible until the phone app seals ballots (server sealing is forced off in production).
 
 1. Student app (M8): Expo, design system, ballot sealing module checked against `api/tests/vectors/ballot_v1.json`, then login, election list, ballot, receipt.
-2. Full ceremony rehearsal with sealed votes and results on a throwaway database.
+2. Apply `rehearsal.patch`, create a throwaway Neon database, run `python scripts/rehearsal.py` (see `docs/REHEARSAL.md`) and fix whatever it finds.
 3. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
 4. TOTP 2FA, deploy prep, decide on making the repo public.
