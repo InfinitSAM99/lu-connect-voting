@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import math
 import secrets
 from uuid import UUID
 
@@ -12,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.core import ballot_crypto
+from app.core import ballot_crypto, ballot_format
 from app.models.election import Candidate, Election, ElectionPosition
 from app.models.voting import Ballot, ElectionKey, VoterParticipation
 
@@ -42,23 +41,12 @@ class AlreadyVoted(VoteError):
     status_code, code = 409, "already_voted"
 
 
-def _pad(payload: bytes, n_positions: int) -> bytes:
-    """Same plaintext size for every voter in an election."""
-    target = 1024 * math.ceil((4 + 64 + 90 * n_positions) / 1024)
-    return len(payload).to_bytes(4, "big") + payload + b"\0" * (
-        target - 4 - len(payload)
-    )
+_pad = ballot_format.pad  # kept under its old name for the tests
 
 
-def cast_vote(
-    session: Session,
-    *,
-    election_id: UUID,
-    university_id: UUID,
-    member_id: UUID,
-    choices: dict[UUID, UUID],
-) -> str:
-    """Returns the receipt code. Caller commits."""
+def _checked_open(session: Session, election_id: UUID, university_id: UUID):
+    """Election is open right now and has a tested key. Returns
+    (election, key, positions)."""
     # FOR SHARE: a status change by an admin waits for this vote.
     row = session.execute(
         select(Election, func.now().label("db_now"))
@@ -90,6 +78,19 @@ def cast_vote(
         .where(ElectionPosition.election_id == election_id)
         .order_by(ElectionPosition.id)
     ).scalars().all()
+    return election, key, positions
+
+
+def cast_vote(
+    session: Session,
+    *,
+    election_id: UUID,
+    university_id: UUID,
+    member_id: UUID,
+    choices: dict[UUID, UUID],
+) -> str:
+    """Returns the receipt code. Caller commits."""
+    election, key, positions = _checked_open(session, election_id, university_id)
     pos_ids = {p.id for p in positions}
 
     unknown = set(choices) - pos_ids
@@ -145,5 +146,36 @@ def cast_vote(
             receipt_hash=hashlib.sha256(receipt.encode()).hexdigest(),
         )
     )
+    session.flush()
+    return receipt
+
+
+def cast_sealed_vote(
+    session: Session,
+    *,
+    election_id: UUID,
+    university_id: UUID,
+    member_id: UUID,
+    blob: bytes,
+) -> str:
+    """The phone sealed the ballot; the server never sees the choices. It
+    checks the election is open and the size is right, stops a second vote,
+    and stores the bytes. Bad content is counted as spoiled at the tally.
+    Returns the receipt code. Caller commits."""
+    _election, _key, positions = _checked_open(session, election_id, university_id)
+    if len(blob) != ballot_format.sealed_size(len(positions)):
+        raise InvalidBallot("Ballot has the wrong size for this election.")
+    inserted = session.execute(
+        pg_insert(VoterParticipation.__table__)
+        .values(election_id=election_id, member_id=member_id)
+        .on_conflict_do_nothing()
+        .returning(VoterParticipation.__table__.c.member_id)
+    ).first()
+    if inserted is None:
+        raise AlreadyVoted("You have already voted in this election.")
+    receipt = "LU-" + secrets.token_urlsafe(16)
+    session.add(Ballot(
+        election_id=election_id, ciphertext=blob,
+        receipt_hash=hashlib.sha256(receipt.encode()).hexdigest()))
     session.flush()
     return receipt

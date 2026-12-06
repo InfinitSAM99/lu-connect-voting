@@ -20,11 +20,15 @@ def context(kind: str, election_id) -> bytes:
     return f"{kind}:{election_id}".encode()
 
 
-def seal(public_key: bytes, plaintext: bytes, aad: bytes) -> bytes:
-    eph_key = X25519PrivateKey.generate()
+def seal(public_key: bytes, plaintext: bytes, aad: bytes, *,
+         _eph_private: X25519PrivateKey | None = None,
+         _nonce: bytes | None = None) -> bytes:
+    """_eph_private and _nonce exist ONLY to make published test vectors
+    repeatable. Never pass them in real use: a repeated nonce is fatal."""
+    eph_key = _eph_private or X25519PrivateKey.generate()
     eph = eph_key.public_key().public_bytes_raw()
     shared = eph_key.exchange(X25519PublicKey.from_public_bytes(public_key))
-    nonce = os.urandom(12)
+    nonce = _nonce or os.urandom(12)
     return eph + nonce + _aes(shared, eph, public_key).encrypt(nonce, plaintext, aad)
 
 

@@ -25,6 +25,7 @@ def _good(**over):
              LU_ENABLE_API_DOCS=False, LU_JWT_ALGORITHM="RS256",
              LU_JWT_PRIVATE_KEY_PEM=priv, LU_JWT_PUBLIC_KEY_PEM=pub,
              LU_ID_HASH_SECRET="s" * 40, LU_RESEND_API_KEY="re_key",
+             LU_ALLOW_SERVER_SEALING=False,
              LU_RESEND_FROM_EMAIL="vote@example.org")
     s.update(over)
     return SimpleNamespace(**s)
@@ -43,6 +44,7 @@ def test_good_settings_pass():
     ({"LU_JWT_PUBLIC_KEY_PEM": "junk"}, "LU_JWT_PUBLIC_KEY_PEM"),
     ({"LU_ENABLE_API_DOCS": True}, "LU_ENABLE_API_DOCS"),
     ({"DEBUG": True}, "DEBUG"),
+    ({"LU_ALLOW_SERVER_SEALING": True}, "LU_ALLOW_SERVER_SEALING"),
     ({"LU_JWT_ALGORITHM": "HS256"}, "RS256"),
 ])
 def test_each_dev_setting_is_refused(over, needle):

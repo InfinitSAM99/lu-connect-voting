@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     # so a typo cannot silently leave the guard off.
     LU_ENV: Literal["development", "production"] = "development"
 
+    # True lets POST /elections/{id}/vote encrypt on the server (the server
+    # then sees the vote for a moment). Production must use phone-side
+    # sealing only: POST /elections/{id}/vote/sealed.
+    LU_ALLOW_SERVER_SEALING: bool = True
+
     # Interactive API docs. Leave off in production.
     LU_ENABLE_API_DOCS: bool = False
     # Comma-separated web origins allowed to call the API from a browser.
