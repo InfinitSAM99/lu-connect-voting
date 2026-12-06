@@ -338,15 +338,6 @@ Add, approve, reject, withdraw, delete; frozen once voting is near.
 5. Deploy prep (see "Before deploy").
 6. Extend the production smoke test to the student and voting flow.
 
-**2026-12-06 closing batch for M6 (separate commits, CI to confirm):**
-- Admin one-time code: row lock, so a code works once even when used twice at the same time.
-- `LU_ENV=production` startup guard (`app/core/prod_guard.py`): refuses to boot without valid JWT keys, ID-hash secret (32+), Resend key and a real sender; with docs on, DEBUG on or rate limits off. `/students/import` never returns tokens in production. Any other `LU_ENV` value stops startup.
-- Candidate `photo_url` must be https.
-- Trustee signing keys (`ceremony`, `trustee_signing_keys`) go on file with the election key and lock with it. Two different trustees must sign the key fingerprint (`key_ceremony.py sign --kind key`) before voting can open. Signatures are tied to the fingerprint signed, so a replaced key needs new signatures.
-- `POST /elections/{id}/signatures` (founding admin) verifies and stores key and close signatures; `trustee_signatures` is append-only with RLS. `GET /elections/{id}/key` is public from `scheduled`; the observer report now carries the keys and signatures so observers can verify them.
-- Migration b3d7a1f5c9e2 (apply to the production DB at deploy, then re-run `schema_fingerprint.py`).
-- Still open for M6: independent review (25), client-side sealing (29), a rehearsal of the full ceremony on a throwaway election.
-
 ### Milestone 7 — Results & Auditing ⬜ Not Started
 Secure tallying, verification, append-only audit log table (DB triggers blocking edits and deletes), certification. Overlaps with the trustee counting scripts. Candidate snapshot at voting-open moves here.
 
@@ -408,13 +399,9 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 21. **Per-IP rate limits and shared campus Wi-Fi:** many students behind one IP can lock each other out (login is 5 per 10 min). Key on IP plus email, or loosen. Also needs `--proxy-headers` on Render so the limit sees the real client IP.
 22. **Insertion-order correlation (partly fixed by sealing at close; still true while voting is open and in backups/WAL):** someone with raw database access could match `voter_participation` rows to `ballots` by insertion order. Options: shuffled export for counting, or separate transactions.
 23. ~~Admins can close voting early~~ — fixed 2026-12-04 (app check and trigger).
-24. **Observer fingerprint trusts the server** (mostly fixed 2026-12-06: the count needs signatures from 2 trustees, and the server now verifies, stores and publishes them with the observer report, b3d7a1f5c9e2). Still true: trustees must check the published signatures and keys match their own files, and observers should record the fingerprint at close. The tally script checks the ballots against a fingerprint the operator passes in, so observers must record it at close.
+24. **Observer fingerprint trusts the server** (partly fixed: the count now needs signatures from 2 trustees over the fingerprint; the server does not store or publish them) until trustees (and observers who record it at close) sign or store it. The tally script checks the ballots against a fingerprint the operator passes in, so observers must record it at close.
 25. **`ballot_crypto.py`, `key_split.py` and `tally.py` have had no independent review.** Non-negotiable before real elections.
 28. **Ceremony weak points:** the private key lives in memory on the counting machine; trustee share files are plain text; the pair method gives each trustee two pieces and has no verifiable secret sharing (a trustee can hand over a wrong piece; it is caught, but not attributed to a trustee).
-29. **The server seals ballots, so it sees each vote in plaintext for a moment.** `cast_vote` receives the choices over TLS and encrypts them with the election key; the server never holds a private key, but a compromised or dishonest server could record vote + voter at that moment. The honest claim is "the database cannot be read", not "the server never sees votes". Real fix: seal on the student's phone (M8) with the key and fingerprint from `GET /elections/{id}/key`, the server then storing opaque ciphertext. That needs the tally to count garbage ballots as spoiled instead of stopping, and a ballot format fixed in the app. Do this before real elections.
-30. **Trustee keys are only as good as the ceremony.** The founding admin uploads the election key and the trustee signing keys. Two trustees now have to sign the key fingerprint before voting opens, and the keys are public from `scheduled`, so a swapped key is caught only if trustees actually compare the published key and fingerprint with their own files. This is process, not code.
-31. **Admins are the root of voter eligibility.** The student import decides who can vote; there is no audit log yet (M7), so a dishonest admin could import fake voters. Publish import counts next to participation counts.
-32. **Import cost:** about 2-3 Argon2 hashes per student in one request. High-entropy tokens could use HMAC-SHA256 instead, and the import needs a row cap, before importing thousands of students.
 26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
 27. **Voter-ballot link (confirmed 2026-12-04, test DB):** voter_participation and ballots share xmin while voting is open. Partly fixed by sealing at close (d1e5a9c3b7f4, merged, with a guard against RLS silently matching nothing), which also removes insertion order from the live tables (limitation 22). Still exposed: database reads during voting, WAL, backups and point-in-time history, dead row versions until `VACUUM voter_participation, ballots`, and the time between `ends_at` and an admin closing. Needs security review before any real election.
 
