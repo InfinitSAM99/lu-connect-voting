@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-06 (HEAD `51da78c`). CI green at **331 passed** (1 harmless httpx warning, 5 min 55 s) on the latest `main` run, which covers the closing batch through `51da78c`. Nothing deployed to production.
+**Last updated:** 2026-12-06. CI green at **331 passed** on `main` at `7eddd80` (code as of `51da78c`). The M7 backend (`backend-m7.mbox`, 3 patches: phone-side sealing, results and certification, audit log) is written and applies cleanly but its CI count is **not yet recorded**; expect about 28 more tests. Nothing deployed to production.
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -11,8 +11,8 @@ This file is the single source of truth for what has been built, what was decide
 ## Current State (as of 2026-12-06)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Eleven newer migrations are NOT applied** (see "Before deploy").
-- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it should be at head `b3d7a1f5c9e2` (confirm with `alembic heads` and `alembic current` against the test URL). The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Thirteen newer migrations are NOT applied** (eleven through `b3d7a1f5c9e2`, plus the two M7 migrations; see "Before deploy").
+- **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it should be at head `d5f9c3b7e1a2` once the M7 patches are in `main` (`b3d7a1f5c9e2` before; confirm with `alembic heads` and `alembic current` against the test URL). The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** `main` is the working branch, all work pushed (`origin/main` = `51da78c`). The branch `claude/seal-ballot-box` was merged in `c7a81d1`; delete it on GitHub if it still exists. The repository is private for now (a public-release checklist is under Parked Plans).
 - **Runtime environment:** Android + Termux + `proot-distro` Ubuntu, Python 3.12, venv at `api/.venv`.
@@ -28,12 +28,12 @@ This file is the single source of truth for what has been built, what was decide
 
 ### Database Schema
 
-**16 tables** (15 application tables + `alembic_version`):
-`universities`, `elections`, `election_positions`, `candidates`, `university_members`, `admin_invitation_codes`, `admin_sessions`, `university_api_keys`, `student_import_batches`, `student_auth_tokens`, `election_keys`, `voter_participation`, `ballots`, `rate_limit_hits`, `trustee_signatures`, `alembic_version`.
+**18 tables** (17 application tables + `alembic_version`), once the M7 migrations are applied:
+`universities`, `elections`, `election_positions`, `candidates`, `university_members`, `admin_invitation_codes`, `admin_sessions`, `university_api_keys`, `student_import_batches`, `student_auth_tokens`, `election_keys`, `voter_participation`, `ballots`, `rate_limit_hits`, `trustee_signatures`, `election_results`, `audit_log`, `alembic_version`.
 
 (Production currently has the first 10 plus `alembic_version` = 11 tables.)
 
-**Migration chain** (linear, 16 migrations, head = `b3d7a1f5c9e2`; confirm with `alembic heads`):
+**Migration chain** (linear, 18 migrations once M7 is in, head = `d5f9c3b7e1a2`; confirmed single head in the repo zip at `7eddd80`: `b3d7a1f5c9e2`, and `d5f9c3b7e1a2` after applying the patches):
 
 ```
 <base>
@@ -53,6 +53,8 @@ This file is the single source of truth for what has been built, what was decide
   -> d1e5a9c3b7f4  seal the ballot box when voting ends             (not on production)
   -> a4f7c1d9e3b6  reapply seal functions with the RLS guard        (not on production)
   -> b3d7a1f5c9e2  trustee signatures                 (not on production)
+  -> c4e8b2a6d0f1  election results (M7)              (not on production)
+  -> d5f9c3b7e1a2  audit log (M7)                     (not on production)
 ```
 
 #### universities
@@ -107,11 +109,19 @@ This file is the single source of truth for what has been built, what was decide
 - id, election_id FK RESTRICT (indexed), ciphertext (bytea), receipt_hash (sha256 of receipt, unique).
 - No voter and no timestamp, on purpose.
 
+#### election_results (c4e8b2a6d0f1)
+- PK (election_id, digest), election_id FK RESTRICT, result (JSONB, totals only), created_at. Append-only (`trg_election_results_append_only`), RLS (`tenant_isolation`), `lu_app` has SELECT and INSERT only. At most 20 submitted results per election.
+- Result shape: `election_id`, `ballots`, `valid`, `spoiled`, `observer_fingerprint`, and per position `{candidates: {candidate_id: votes}, skipped}`.
+
+#### audit_log (d5f9c3b7e1a2)
+- id (identity, BIGINT), university_id FK RESTRICT, election_id, actor_id (nullable), action, detail (JSONB, no secrets and no student data), created_at. Index (university_id, id DESC).
+- Append-only (`trg_audit_log_append_only`), RLS keyed on `app.university_id`, `lu_app` has SELECT and INSERT only.
+
 #### rate_limit_hits (d4a8b2c6e1f7)
 - PK (scope, key_hash, window_start), hits (CHECK >= 1), index on window_start. Fixed-window counters using database time. Old rows are cleaned up opportunistically.
 
 #### trustee_signatures (b3d7a1f5c9e2)
-- Stores verified trustee signatures of two kinds: `key` (attests the election key fingerprint, needed before voting) and `close` (attests the observer fingerprint at close).
+- Stores verified trustee signatures of three kinds: `key` (attests the election key fingerprint, needed before voting), `close` (attests the observer fingerprint at close) and `result` (attests a result digest; two are needed to certify; kind check widened in `c4e8b2a6d0f1`).
 - Append-only, with RLS like the other tenant tables. Exact columns and trigger name: see the migration.
 
 ### Database Triggers
@@ -123,6 +133,7 @@ This file is the single source of truth for what has been built, what was decide
 - `trg_positions_lock` and `trg_candidates_lock` (e5b9c3d7f2a8): positions and candidates cannot be inserted, updated or deleted once the election is `scheduled` or later. They take `FOR SHARE` on the election row so a status change and a content write cannot interleave. Moving back to `nominations` unlocks (the state machine allows it from `scheduled`).
 - `trg_elections_no_early_stop` (f6a1c4d8b2e9): status cannot leave `voting` before `ends_at` (database time).
 - Append-only trigger on `trustee_signatures` (b3d7a1f5c9e2).
+- `forbid_append_only_change()` (c4e8b2a6d0f1): shared function behind `trg_election_results_append_only` and `trg_audit_log_append_only` (d5f9c3b7e1a2); it blocks every UPDATE and DELETE.
 
 ### API Endpoints
 
@@ -159,6 +170,17 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies (
 - POST /elections/{id}/signatures (founding admin): verifies and stores trustee signatures, kind `key` or `close`. Each signature is checked against the trustee keys on file and tied to the fingerprint it signed.
 - GET /elections/{id}/key (public, from `scheduled`): the election public key, its fingerprint, and the trustee signing keys and key signatures, so trustees and observers can compare them with their own files.
 
+**Results and certification (M7)**
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| POST /elections/{id}/results | bearer (founding admin) | submit the tally result (totals only) while the election is `closed`; consistency-checked (same election, same observer fingerprint, ballot count, real positions and approved candidates, totals add up, no skips on required positions); returns `{digest, recorded}`; 422 result_rejected, 409 election_locked |
+| GET /elections/{id}/results | public, 30 / min | the result with its trustee `result` signatures, positions with candidate names, ceremony and trustee keys; only once the election is `certified` or `archived` and a signed digest exists, else 404 |
+
+**Audit (M7)**
+- GET /audit (admin): this university's audit log, newest first; filters `election_id`, `before_id`, `limit` (1 to 200, default 50); returns `next_before_id` for paging.
+- Actions recorded (as far as the code shows): `election.created`, `election.status_changed`, `position.added`, `candidate.added`, `candidate.status_changed`, `candidate.deleted`, `students.imported`, `signature.recorded`, `result.submitted`.
+
 **Candidates (/candidates)**
 - Add, list, transition status and delete (admin, tenant-scoped, only while the election is draft or nominations). `photo_url` must be https.
 
@@ -166,7 +188,8 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies (
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
-| POST /elections/{id}/vote | bearer (student) | cast one encrypted ballot; body `{"choices": {position_id: candidate_id}}`; returns a receipt shown once. 201, or 409 already_voted / voting_not_open / voting_not_ready, 422 invalid_ballot, 404 other university |
+| POST /elections/{id}/vote | bearer (student) | cast one encrypted ballot sealed by the SERVER; body `{"choices": {position_id: candidate_id}}`; returns a receipt shown once. 201, or 409 already_voted / voting_not_open / voting_not_ready, 422 invalid_ballot, 404 other university. Works only while `LU_ALLOW_SERVER_SEALING` is true; the production guard forces it false |
+| POST /elections/{id}/vote/sealed | bearer (student) | cast a ballot the PHONE has already sealed (format v1, `docs/BALLOT_FORMAT.md`); body `{"ballot": "<base64>"}`. The server checks only that voting is open, the student has not voted and the length is right. Same receipt and error codes; 422 if not base64 |
 
 **Observer (public, rate limited)**
 
@@ -178,7 +201,7 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies (
 Observer fingerprint algorithm (`lu-observer-v1`): leaf = sha256(ciphertext) hex; sort leaves ascending; fingerprint = sha256("lu-observer-v1\n" + election_id + "\n" + count + "\n" + leaves joined by "\n"). Order-independent, so insertion order cannot leak.
 
 ### Startup guard (`app/core/prod_guard.py`, `7d181dc`)
-With `LU_ENV=production` the app refuses to boot without valid JWT keys, an ID-hash secret (32+ characters), a Resend key and a real sender address; it also refuses to boot with API docs on, DEBUG on or rate limits off. Any other `LU_ENV` value stops startup.
+With `LU_ENV=production` the app refuses to boot with `LU_ALLOW_SERVER_SEALING` true (M7), and without valid JWT keys, an ID-hash secret (32+ characters), a Resend key and a real sender address; it also refuses to boot with API docs on, DEBUG on or rate limits off. Any other `LU_ENV` value stops startup.
 
 ### State Machines
 
@@ -197,6 +220,7 @@ archived    -> (terminal)
 Guards:
 - ->scheduled and ->voting require both starts_at and ends_at.
 - ->voting requires a TESTED election key, two different trustees' valid signatures on the key fingerprint, and at least one approved candidate in every position (`_require_ready_for_voting`). This closes former limitation 9.
+- ->certified requires a submitted result whose digest two trustees have signed (`result_query.signed_digest`); otherwise `ElectionNotReady` (M7).
 - Positions and candidates are frozen from `scheduled` onward, in both the app and the database.
 - Leaving `voting` is blocked before `ends_at`, in the app and the database.
 
@@ -214,6 +238,11 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 - Admin and student tokens share one audience; the DB row's role is the discriminator.
 - Key rotation: new keypair, deploy alongside the old, wait 15 min, remove the old.
 
+**Phone-side sealing (M7, limitation 29; `app/core/ballot_format.py`, `docs/BALLOT_FORMAT.md`)**
+- Ballot format v1: every position id as key, chosen candidate id or `null`; canonical JSON (sorted keys, no spaces); padded to `1024 * ceil((4 + 64 + 90 * n_positions) / 1024)` bytes; sealed with the same X25519 + HKDF + AES-256-GCM scheme (`lu-vote-v2`, AAD `ballot:<election_id>`); output length is padded size + 60 (1084 bytes for 2 positions).
+- `api/tests/vectors/ballot_v1.json` is a fixed vector (fixed ephemeral key and nonce). The Expo app must reproduce `sealed_b64` exactly. Use audited libraries (`@noble/curves`, `@noble/hashes`, `@noble/ciphers`); never hand-roll the primitives.
+- Server effect: with `LU_ALLOW_SERVER_SEALING=false` (forced by the production guard) the server never sees a vote in plaintext. The server can no longer check ballot content, so the tally counts bad content as spoiled. Until the phone app exists, production cannot accept votes.
+
 **Ballots (`app/core/ballot_crypto.py` — NEEDS INDEPENDENT SECURITY REVIEW)**
 - Sealed box: ephemeral X25519 + HKDF-SHA256 (info binds the scheme name, ephemeral and recipient public keys) + AES-256-GCM. Output: ephemeral public key (32) | nonce (12) | ciphertext.
 - Since 2026-12-04 (`lu-vote-v2`): ballots and key challenges are bound to their election as authenticated data.
@@ -230,6 +259,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
   - **key** (`sign --kind key`): two different trustees sign the election key fingerprint before voting can open. Tied to the fingerprint signed, so a replaced key needs new signatures.
   - **close**: at close two trustees sign `lu-trustee-sign-v1 \n election_id \n fingerprint`. `tally` REQUIRES `--public-json` and `--signatures` and stops unless 2 different trustees' signatures are valid for this election, ceremony and fingerprint (one bad signature stops everything).
 - The server verifies, stores (append-only, RLS) and publishes signatures with the observer report and `GET /elections/{id}/key`.
+- Results (M7): `tally` now needs `structure.json` (written by `export_ballots.py --structure`: positions, required flags, approved candidates, election public key). A ballot with wrong content (unknown position or candidate, null for a required position) is counted as SPOILED, never for anyone and never identified; only an unreadable ballot still stops the count. `tally` adds the observer fingerprint to the result and prints its digest (`result_digest` = sha256 of canonical JSON); trustees sign it with `key_ceremony.py sign --kind result`, the founding admin submits the result, and two valid trustee signatures allow certification.
 - Not built: the combined private key exists in memory on the counting machine; share files are plain text on the trustees' media; the server cannot prove the uploaded trustee keys belong to real trustees (limitation 30).
 
 ### Approved Voting Design
@@ -242,7 +272,7 @@ Candidate status: `pending -> approved | rejected`, `approved -> withdrawn`; rej
 
 ### Test Coverage
 
-**Last CI count: 331 passed** (2026-12-06, closing batch included; 304 before it, so the closing batch added 27 tests).
+**Last CI count: 331 passed** (2026-12-06, closing batch included; 304 before it, so the closing batch added 27 tests). The M7 patches add `test_sealed_vote.py`, `test_ballot_vector.py`, `test_results.py`, `test_audit_log.py`, new cases in `test_tally.py` and `test_elections.py`, and `trustee_signatures` / `election_results` / `audit_log` rows in `test_rls_leaks.py`. Static count of test functions in the zip: 287 at `7eddd80`, 315 with M7. Record the new CI number here.
 
 Files, newest first:
 - Closing batch (2026-12-06): tests for the one-time code race, the production guard and https photo URLs (`b2cae45`); trustee signature tests (key attestation, stored and published signatures, public key page) with `d9cff29`.
@@ -281,26 +311,26 @@ lu-connect-voting/
       main.py                    app + router registration
       core/                      config, database, security, ballot_crypto,
                                  security_headers, body_limit, web_policy,
-                                 key_split, signing, tally, prod_guard
+                                 key_split, signing, tally, prod_guard, ballot_format
       models/                    base, election, membership, student_auth, integration, voting
       schemas/                   auth, candidate, election, student, student_elections,
                                  student_profile
       services/                  email, auth, election, candidate, student_auth,
                                  student_import, election_key, ballot, ballot_audit,
-                                 rate_limit, trustee_signature
+                                 rate_limit, trustee_signature, audit_log, result, result_query
       api/
         database.py              get_db
         deps.py                  get_current_member, get_current_student, require_admin
         routes/                  auth, students, student_auth, student_me, elections,
-                                 candidates, voting, observer, trustee_signatures
+                                 candidates, voting, observer, trustee_signatures, results, audit
       repositories/, security/   empty directories (remove or use)
-    migrations/versions/         16 migrations (chain above)
+    migrations/versions/         18 migrations (chain above)
     scripts/                     smoke_test_production.py, schema_fingerprint.py,
                                  key_ceremony.py, export_ballots.py
-    tests/                       conftest.py + test files
+    tests/                       conftest.py + test files; tests/vectors/ballot_v1.json
     .env (git-ignored), .env.example, alembic.ini, pytest.ini, requirements.txt (pinned)
   database/   SQL / seed assets
-  docs/       design notes
+  docs/       design notes (BALLOT_FORMAT.md: the sealing format for the phone app)
   mobile/     empty, future Expo apps
   verifier/   future ballot verification tooling
 ```
@@ -321,7 +351,7 @@ Row-Level Security as defense in depth.
 **Done**
 - Role `lu_app` (NOSUPERUSER, NOBYPASSRLS) on the TEST DB only; grants migration `a7d2e5b8c1f4`. `GRANT lu_app TO neondb_owner` is a test-only convenience.
 - `set_tenant()` plus `after_begin` hook in `app/core/database.py` (transaction-local; `SET LOCAL ROLE lu_app` when `session.info["as_app"]`). `_authenticate` calls `set_tenant()` after the JWT is verified.
-- Policy `tenant_isolation` on `elections` (`b8e3f7a2c5d1`) and 12 more tables (`c9f4a8b3d6e2`); `trustee_signatures` also has RLS (`b3d7a1f5c9e2`).
+- Policy `tenant_isolation` on `elections` (`b8e3f7a2c5d1`) and 12 more tables (`c9f4a8b3d6e2`); `trustee_signatures` (`b3d7a1f5c9e2`), `election_results` (`c4e8b2a6d0f1`) and `audit_log` (`d5f9c3b7e1a2`) also have RLS.
 - SECURITY DEFINER lookups with pinned `search_path`: `tenant_for_slug`, `tenant_for_election`, `tenant_for_session`, `tenant_for_token`, `tenant_for_admin_email`.
 - Public routes wired: login (slug), activate (token id, in the service), consume-code (admin email; ambiguous email fails closed), refresh (session id, in the service), receipt check and observer (election id, route dependency).
 - Tests: all files pass as `lu_app`; `tests/test_rls_leaks.py` covers all 13 tenant tables (re-check that it covers `trustee_signatures`).
@@ -360,14 +390,25 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 1. ~~Record CI on the closing batch~~ — done, 331 passed. Still check `alembic heads` and `alembic current` on the test DB.
 2. Full ceremony rehearsal on a throwaway database (generate, upload, key signatures, vote, close, export, close signatures, count, compare with the observer report).
 3. Independent review of `ballot_crypto.py`, `key_split.py`, `signing.py`, `tally.py` and the sealing trigger (limitations 25, 27).
-4. Client-side sealing (limitation 29), planned with the student app in M8.
+4. Client-side sealing: server side DONE in M7 (`/vote/sealed`, format v1, test vector, production guard); the phone app side comes with M8.
 5. Deploy prep (see "Before deploy").
 
-### Milestone 7 — Results & Auditing ⬜ Not Started
-Secure tallying, verification, append-only audit log table (DB triggers blocking edits and deletes), certification. Overlaps with the trustee counting scripts. Candidate snapshot at voting-open moves here.
+### Milestone 7 — Results & Auditing 🟨 Backend built (3 patches, `backend-m7.mbox`), CI and review pending
+
+**Built**
+- Phone-side sealing: `POST /elections/{id}/vote/sealed`, ballot format v1 with a fixed test vector, `LU_ALLOW_SERVER_SEALING` (production guard forces it off), tally counts spoiled ballots instead of stopping.
+- Results and certification: `export_ballots.py --structure`, `tally` with spoiled counting and result digest, `POST /elections/{id}/results` (founding admin, consistency-checked), `kind='result'` trustee signatures, certification needs two, public `GET /elections/{id}/results`. Migration `c4e8b2a6d0f1` (`election_results`, append-only, RLS).
+- Audit log: append-only per university table, `GET /audit`, wired into election, position, candidate, student import, signature and result actions. Migration `d5f9c3b7e1a2`.
+
+**Remaining**
+1. Get the patches into `main` and record the CI count (`git am --3way --exclude=MILESTONES.md backend-m7.mbox` applies cleanly on `7eddd80`).
+2. Rehearse the full flow with results: generate, key signatures, vote (sealed), close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page.
+3. Audit gaps: admin invites and revocations, key upload and verification, student resend-activation and student session events are not in the log as far as the code shows.
+4. Independent review of the result checks and certification gate (`result_service.py`) together with the crypto files.
+5. Candidate snapshot at voting-open (moved here earlier) is still not built.
 
 ### Milestone 8 — Mobile Apps ⬜ Not Started
-Expo apps for student and admin, sharing a design system and one API client package. Design direction is recorded below. The backend gaps found earlier (a student-facing election list, and a way to see whether the student has voted) are now built: `/students/me/elections`. New dependency for the app: seal ballots on the phone using the key and fingerprint from `GET /elections/{id}/key` (limitation 29).
+Expo apps for student and admin, sharing a design system and one API client package. Design direction is recorded below. The backend gaps found earlier (a student-facing election list, and a way to see whether the student has voted) are now built: `/students/me/elections`. The app MUST seal ballots on the phone (format v1, `docs/BALLOT_FORMAT.md`, vector `tests/vectors/ballot_v1.json`) using the key and fingerprint from `GET /elections/{id}/key`, and cast with `POST /elections/{id}/vote/sealed`. The server's own sealing is switched off in production, so there is no voting in production without this app.
 
 ### Milestone 9 — LU INFINIT Owner Platform ⬜ Not Started
 Web dashboard first (tables, filters, big screens), mobile companion later.
@@ -413,7 +454,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 1. **Access token revocation gap:** valid up to 15 min after revocation; mitigated by the status check on every request.
 2. **No refresh token rotation:** deferred to M10 (add reuse detection).
 3. **No device-trust challenge.** Students: latest login wins (2026-12-04); a replaced session triggers an email (efc1ade). Admins can still hold several sessions.
-4. **No audit log table:** actions go to stdout. Full audit table is M7.
+4. **Audit log partly done (M7):** the `audit_log` table exists and covers election, candidate, import, signature and result actions; admin invites and revocations, key upload and student session events are still only in stdout.
 5. **Same email at multiple universities (admins):** since 2026-12-05 consume-code resolves the tenant by email (`tenant_for_admin_email`); an admin at 2+ universities now fails closed. Fix: add university_slug to the request.
 6. ~~No RLS yet~~ - RLS is in place on the test DB (M1c); production is pending deploy.
 9. ~~Election can open with zero approved candidates~~ — fixed in M6 (opening guard).
@@ -431,10 +472,14 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 26. **Fixed-window rate limits** allow a short burst across a window boundary. Acceptable for now.
 27. **Voter-ballot link (confirmed 2026-12-04, test DB):** voter_participation and ballots share xmin while voting is open. Partly fixed by sealing at close (`d1e5a9c3b7f4`, merged, with a guard against RLS silently matching nothing), which also removes insertion order from the live tables (limitation 22). Still exposed: database reads during voting, WAL, backups and point-in-time history, dead row versions until `VACUUM voter_participation, ballots`, and the time between `ends_at` and an admin closing. Needs security review before any real election.
 28. **Ceremony weak points:** the private key lives in memory on the counting machine; trustee share files are plain text; the pair method gives each trustee two pieces and has no verifiable secret sharing (a trustee can hand over a wrong piece; it is caught, but not attributed to a trustee).
-29. **The server seals ballots, so it sees each vote in plaintext for a moment.** `cast_vote` receives the choices over TLS and encrypts them with the election key; the server never holds a private key, but a compromised or dishonest server could record vote + voter at that moment. The honest claim is "the database cannot be read", not "the server never sees votes". Real fix: seal on the student's phone (M8) with the key and fingerprint from `GET /elections/{id}/key`, the server then storing opaque ciphertext. That needs the tally to count garbage ballots as spoiled instead of stopping, and a ballot format fixed in the app. Do this before real elections.
+29. **(Fixed in code by M7, pending CI, review and the phone app.)** Original issue: **the server seals ballots, so it sees each vote in plaintext for a moment.** `cast_vote` receives the choices over TLS and encrypts them with the election key; the server never holds a private key, but a compromised or dishonest server could record vote + voter at that moment. The honest claim is "the database cannot be read", not "the server never sees votes". The fix: seal on the student's phone (M8) with the key and fingerprint from `GET /elections/{id}/key`, the server then storing opaque ciphertext. That needs the tally to count garbage ballots as spoiled instead of stopping, and a ballot format fixed in the app. Remaining: the phone app, and a review of format v1. Until then keep `LU_ALLOW_SERVER_SEALING` true only on test setups.
 30. **Trustee keys are only as good as the ceremony.** The founding admin uploads the election key and the trustee signing keys. Two trustees now have to sign the key fingerprint before voting opens, and the keys are public from `scheduled`, so a swapped key is caught only if trustees actually compare the published key and fingerprint with their own files. This is process, not code.
 31. **Admins are the root of voter eligibility.** The student import decides who can vote; there is no audit log yet (M7), so a dishonest admin could import fake voters. Publish import counts next to participation counts.
 32. **Import cost:** about 2-3 Argon2 hashes per student in one request. High-entropy tokens could use HMAC-SHA256 instead, and the import needs a row cap, before importing thousands of students.
+
+33. **The server cannot check what is in a phone-sealed ballot** (by design). Wrong-content ballots are counted as spoiled at the tally, so a buggy or malicious app can spoil its own user's vote; the app must validate before sealing.
+34. **Result checks prove consistency, not correctness.** The server checks the result's totals against ballot count, fingerprint and candidates; only the trustees' signatures say the numbers are right (`result_service.py` needs review).
+35. **At most 20 results per election** can be submitted (cap against junk); a wrong result cannot be deleted (append-only), only left unsigned.
 
 (Items 7, 8, 10, 11, 12, 15 and 19 were closed earlier; numbers are kept so references stay valid.)
 
@@ -461,6 +506,8 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 - Rate limiting is Postgres-backed (database time, shared across instances) rather than in-memory.
 - Content freeze starts at `scheduled` (option (a)); an admin who needs a fix moves the election back to `nominations`.
 - Observer data is public only after the election closes, to avoid leaking turnout during voting. The election key and trustee signatures are public from `scheduled`.
+- Phone-side sealing is the production path; the server's own sealing exists for tests and is switched off in production.
+- Certification needs a submitted result and two trustee signatures on its digest.
 - Two different trustees must sign the key fingerprint before voting opens; two must sign the observer fingerprint at close before a count runs.
 - The platform owner can never read ballots, hold election keys, or edit results.
 
@@ -494,7 +541,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 
 ### Making the repository public (not done)
 - Scan history for secrets (`gitleaks` or `git log -p` grep) and rotate anything found; confirm `git ls-files` has no `.env` or `.pem`.
-- Check commit `acec8e9` ("Add backend and voting mbox files"): the mbox files were committed and only ignored afterwards in `51da78c`, so they are still in history. Confirm what they contain (code, mail, or secrets); if needed, remove them from history before the repo goes public.
+- Commit `acec8e9` committed `backend-m7.mbox` and `voting-final.mbox` (git format-patch bundles; checked 2026-12-06: no private keys or real credentials, only a fake test URL) and `51da78c` ignored `*.mbox` afterwards. Run `git rm --cached backend-m7.mbox voting-final.mbox` once the patches are applied; they stay in history, which is fine since they hold only code.
 - Mask the throwaway key values that CI prints; require approval for fork pull-request workflows; keep `TEST_DATABASE_URL` private.
 - Trim this file first: Neon endpoint names, role setup and the list of known weaknesses.
 - After switching visibility: secret scanning, push protection, Dependabot alerts.
@@ -538,7 +585,8 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 ## Before deploy (checklist)
 
 - Run `VACUUM voter_participation, ballots;` after closing each election.
-- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`, `a7d2e5b8c1f4`, `b8e3f7a2c5d1`, `c9f4a8b3d6e2`, `d1e5a9c3b7f4`, `a4f7c1d9e3b6`, `b3d7a1f5c9e2` (11 migrations). Review each first; re-run `alembic current` after.
+- Apply migrations to production in order: `b7c1e4a9d2f0`, `c2d9f6a1b8e3`, `d4a8b2c6e1f7`, `e5b9c3d7f2a8`, `f6a1c4d8b2e9`, `a7d2e5b8c1f4`, `b8e3f7a2c5d1`, `c9f4a8b3d6e2`, `d1e5a9c3b7f4`, `a4f7c1d9e3b6`, `b3d7a1f5c9e2`, `c4e8b2a6d0f1`, `d5f9c3b7e1a2` (13 migrations). Review each first; re-run `alembic current` after.
+- Set `LU_ALLOW_SERVER_SEALING=false` (the guard demands it) and ship the phone app with sealing before any real vote.
 - Set `LU_ENV=production` on Render and provide everything the startup guard demands: valid JWT keys, `LU_ID_HASH_SECRET` (32+ characters), Resend key and a real sender address. API docs, DEBUG and disabled rate limits all make it refuse to start.
 - Back up `LU_ID_HASH_SECRET` somewhere safe (losing it breaks duplicate detection for imported students).
 - Create the `lu_app` role on production by hand with psql (NOSUPERUSER NOBYPASSRLS, password generated locally, never pasted anywhere) BEFORE applying `a7d2e5b8c1f4`, then switch the Render `DATABASE_URL` to `lu_app`. Migrations keep running as `neondb_owner`.
@@ -548,7 +596,7 @@ Old LU Vote and LU Connect screens were reviewed for flow and layout only; a scr
 - After the migrations, run `python scripts/schema_fingerprint.py DATABASE_URL` and the same for `TEST_DATABASE_URL` from `api/`, then `diff` them: the output must be empty. Also compare the `lu_app` grants by hand (the script does not cover roles).
 - Run the production smoke test (auth flow only; never a voting test on production).
 - Independent security review of `ballot_crypto.py`, `key_split.py`, `signing.py`, `tally.py` and the sealing trigger.
-- Run a full ceremony rehearsal offline on a throwaway database: `generate`, upload the public key and trustee signing keys, two trustees sign the key, vote on a test election, close it, `export_ballots.py`, two trustees sign the close fingerprint, `tally` with two trustees' files, and compare against the observer report.
+- Run a full ceremony rehearsal offline on a throwaway database: `generate`, upload the public key and trustee signing keys, two trustees sign the key, vote on a test election, close it, `export_ballots.py`, two trustees sign the close fingerprint, `tally` with two trustees' files and `--structure`, sign the result digest (`sign --kind result`), submit the result, certify, and compare the public results page with the observer report. Vote with the phone-sealed endpoint (or the test vector).
 
 ---
 
@@ -589,11 +637,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-06**
-- HEAD was `51da78c` on `main` before this file was pushed. CI is green at 331 passed. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
-- The CI log prints the throwaway JWT keys and ID-hash secret (visible in screenshots too). Harmless, but mask them before the repo goes public.
+- `main` is at `7eddd80` with CI green at 331. The M7 backend is in `backend-m7.mbox` (3 patches) and applies cleanly on top; if it is already pushed, record its CI count in this file. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
+- The CI log prints the throwaway JWT keys and ID-hash secret. Harmless, but mask them before the repo goes public.
 
-1. Confirm `alembic heads` is `b3d7a1f5c9e2` and the test DB is at head (CI is already green at 331).
-2. Full ceremony rehearsal on a throwaway database: generate, key signatures, vote, close, export, close signatures, count.
-3. Independent security review: `ballot_crypto.py`, `key_split.py`, `signing.py`, `tally.py`, limitation 27, the sealing trigger.
-4. Look at what the committed mbox files contain (`acec8e9`) before any thought of going public.
-5. TOTP 2FA; deploy prep; decide on making the repo public (Parked Plans); client-side sealing with the student app (M8).
+1. Get M7 into `main`, record the CI count, confirm `alembic heads` = `d5f9c3b7e1a2` and the test DB is at head.
+2. Full ceremony rehearsal with sealed votes and results on a throwaway database.
+3. Student app (M8) with phone-side sealing and the ballot vector test.
+4. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
+5. Audit gaps (invites, revocations, key upload), TOTP 2FA, deploy prep, decide on making the repo public.
