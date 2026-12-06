@@ -9,6 +9,8 @@ Enforces:
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -179,6 +181,12 @@ def update_election_status(
     old_status = election.status
     election.status = new_status
     session.flush()
+    if new_status == "voting":
+        snapshot = candidate_snapshot(session, election.id)
+        audit_log_service.record(
+            session, university_id=university_id, actor_id=actor_id,
+            election_id=election.id, action="election.voting_opened",
+            detail=snapshot)
     audit_log_service.record(
         session, university_id=university_id, actor_id=actor_id,
         election_id=election.id, action="election.status_changed",
@@ -226,3 +234,32 @@ def add_position(
     session.flush()
     logger.info("Added position %s to election %s", position.id, election_id)
     return position
+
+
+def candidate_snapshot(session: Session, election_id: uuid.UUID) -> dict:
+    """The ballot as it stands when voting opens: every position with its
+    APPROVED candidates (ids, numbers, names), plus a sha256 digest of the
+    canonical JSON. Written to the append-only audit log, so the candidate
+    list that voters saw can be shown later even if rows change in the
+    database. Contains no student data."""
+    positions = session.execute(
+        select(ElectionPosition).where(ElectionPosition.election_id == election_id)
+        .order_by(ElectionPosition.display_order, ElectionPosition.id)
+    ).scalars().all()
+    out = []
+    for p in positions:
+        cands = session.execute(
+            select(Candidate).where(Candidate.position_id == p.id,
+                                    Candidate.status == "approved")
+            .order_by(Candidate.candidate_number)
+        ).scalars().all()
+        out.append({
+            "position_id": str(p.id), "title": p.title,
+            "is_required": bool(p.is_required),
+            "candidates": [{"id": str(c.id), "number": c.candidate_number,
+                            "full_name": c.full_name} for c in cands],
+        })
+    digest = hashlib.sha256(json.dumps(
+        out, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {"positions": out, "digest": digest}
+

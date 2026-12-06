@@ -169,6 +169,10 @@ def resend_activation_route(
     email = member.email
     try:
         token = student_auth_service.issue_activation_token(db, member_id=student_id)
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            action="student.activation_resent",
+            detail={"member_id": str(student_id)})
         db.commit()
     except student_auth_service.StudentAuthError as exc:
         db.rollback()

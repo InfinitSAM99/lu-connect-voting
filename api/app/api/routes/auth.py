@@ -36,7 +36,7 @@ from app.schemas.auth import (
     RevokeAllResponse,
     TokenRefreshResponse,
 )
-from app.services import auth_service
+from app.services import audit_log_service, auth_service
 from app.services.email_service import EmailDeliveryError
 
 logger = logging.getLogger(__name__)
@@ -192,6 +192,11 @@ def issue_code_route(
             target_email=body.email,
             target_full_name=body.full_name,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            action="admin.invited",
+            detail={"member_id": str(result.member_id),
+                    "delivered": bool(result.delivered)})
         db.commit()
     except auth_service.AuthError as exc:
         db.rollback()
@@ -239,6 +244,11 @@ def revoke_all_route(
             caller_member_id=caller.id,
             target_member_id=body.member_id,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            action="admin.revoked",
+            detail={"member_id": str(body.member_id),
+                    "sessions_revoked": revoked})
         db.commit()
     except auth_service.AuthError as exc:
         db.rollback()
