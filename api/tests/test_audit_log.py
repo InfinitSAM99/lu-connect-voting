@@ -101,7 +101,7 @@ def test_paging_goes_newest_first(client, db_session, make_founding_admin):
     uni, admin_id = make_founding_admin()
     headers = _admin_headers(uni, admin_id)
     for n in range(3):
-        _create(client, headers, f"E{n}")
+        _create(client, headers, f"Election {n}")
     first = _log(client, headers, limit=2)
     assert len(first["entries"]) == 2 and first["next_before_id"] is not None
     ids = [e["id"] for e in first["entries"]]
