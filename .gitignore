@@ -25,3 +25,10 @@ build/
 
 # OS
 .DS_Store
+
+# Cryptographic Keys
+*.pem
+*.key
+
+# Mail archives
+*.mbox
