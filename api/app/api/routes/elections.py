@@ -211,6 +211,9 @@ from app.services import election_key_service
 
 class KeyUploadRequest(BaseModel):
     public_key: str
+    # From public.json of the key ceremony. Both or neither.
+    ceremony: str | None = None
+    trustee_signing_keys: dict[str, str] | None = None
 
 
 class KeyVerifyRequest(BaseModel):
@@ -235,7 +238,8 @@ def upload_key_route(election_id: uuid.UUID, body: KeyUploadRequest,
                      db: Session = Depends(get_db)):
     return _key_action(db, caller, lambda: election_key_service.upload_key(
         db, election_id=election_id, university_id=caller.university_id,
-        public_key=body.public_key))
+        public_key=body.public_key, ceremony=body.ceremony,
+        trustee_signing_keys=body.trustee_signing_keys))
 
 
 @router.post("/{election_id}/key/challenge")

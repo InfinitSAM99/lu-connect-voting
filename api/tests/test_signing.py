@@ -68,3 +68,21 @@ def test_garbage_is_refused(text):
     _, pubs = _trustees()
     with pytest.raises(signing.SignatureError):
         signing.verify([text], pubs, "set1", EID, FP)
+
+
+def test_key_and_close_signatures_cannot_stand_in_for_each_other():
+    lines, pubs = _trustees()
+    as_close = signing.sign(lines[1], EID, FP)           # default kind
+    as_key = signing.sign(lines[1], EID, FP, "key")
+    assert signing.verify_line(as_close, pubs, "set1", EID, FP) == "1"
+    assert signing.verify_line(as_key, pubs, "set1", EID, FP, "key") == "1"
+    with pytest.raises(signing.SignatureError, match="does not match"):
+        signing.verify_line(as_close, pubs, "set1", EID, FP, "key")
+    with pytest.raises(signing.SignatureError, match="does not match"):
+        signing.verify_line(as_key, pubs, "set1", EID, FP, "close")
+
+
+def test_close_message_is_unchanged():
+    # Signatures made before kinds existed must keep verifying.
+    assert signing.message(EID, FP) == signing.message(EID, FP, "close")
+    assert signing.message(EID, FP).startswith(b"lu-trustee-sign-v1\n")

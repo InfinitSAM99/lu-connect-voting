@@ -4,6 +4,11 @@ Trustee key ceremony and counting. NEEDS INDEPENDENT SECURITY REVIEW.
 Run from api/ on an offline machine with only `cryptography` installed:
 
   PYTHONPATH=. python scripts/key_ceremony.py generate --out ceremony-out
+  # upload ceremony-out/public.json with PUT /elections/{id}/key, test the key,
+  # then two trustees sign the key fingerprint (voting cannot open without it):
+  PYTHONPATH=. python scripts/key_ceremony.py sign --kind key \
+      --trustee-file trustee-1.txt --election-id ID --fingerprint KEYFP \
+      --out key-sig-1.txt
   # at close, two trustees each sign the published observer fingerprint:
   PYTHONPATH=. python scripts/key_ceremony.py sign --trustee-file trustee-1.txt \
       --election-id ID --observer-fingerprint HEX --out sig-1.txt
@@ -103,7 +108,8 @@ def run_sign(args) -> int:
         if len(lines) != 1:
             print("STOP: the trustee file has no signing key.", file=sys.stderr)
             return 3
-        line = signing.sign(lines[0], args.election_id, args.observer_fingerprint)
+        line = signing.sign(lines[0], args.election_id,
+                            args.observer_fingerprint, args.kind)
     except (signing.SignatureError, OSError) as exc:
         print(f"STOP: {exc}", file=sys.stderr)
         return 3
@@ -169,7 +175,9 @@ def main(argv=None) -> int:
     sg = sub.add_parser("sign")
     sg.add_argument("--trustee-file", type=Path, required=True)
     sg.add_argument("--election-id", required=True)
-    sg.add_argument("--observer-fingerprint", required=True)
+    sg.add_argument("--observer-fingerprint", "--fingerprint",
+                    dest="observer_fingerprint", required=True)
+    sg.add_argument("--kind", choices=("close", "key"), default="close")
     sg.add_argument("--out", type=Path)
     args = ap.parse_args(argv)
     if args.cmd == "generate":

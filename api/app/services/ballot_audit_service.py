@@ -8,7 +8,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.election import Election
-from app.models.voting import Ballot, ElectionKey, VoterParticipation
+from app.models.voting import (
+    Ballot, ElectionKey, TrusteeSignature, VoterParticipation,
+)
 from app.services.ballot_service import ElectionNotFound, VoteError
 
 ALGORITHM = (
@@ -69,6 +71,19 @@ def observer_report(session: Session, *, election_id: UUID) -> dict:
         .where(VoterParticipation.election_id == election_id)
     ).scalar_one()
     key = session.get(ElectionKey, election_id)
+    fingerprint = compute_fingerprint(election_id, leaves)
+    signed = session.execute(
+        select(TrusteeSignature)
+        .where(TrusteeSignature.election_id == election_id)
+        .order_by(TrusteeSignature.kind, TrusteeSignature.trustee)
+    ).scalars().all()
+
+    def _lines(kind, subject):
+        return [
+            {"trustee": r.trustee, "signature": r.signature}
+            for r in signed if r.kind == kind and r.subject == subject
+        ]
+
     return {
         "election_id": str(election_id),
         "status": election.status,
@@ -76,7 +91,13 @@ def observer_report(session: Session, *, election_id: UUID) -> dict:
         "participation_count": participation,
         "counts_match": participation == len(leaves),
         "key_fingerprint": key.fingerprint if key else None,
-        "fingerprint": compute_fingerprint(election_id, leaves),
+        "fingerprint": fingerprint,
+        # Evidence for observers: the trustee keys on file, and the
+        # signatures stored for exactly this key and exactly this fingerprint.
+        "ceremony": key.ceremony if key else None,
+        "trustee_signing_keys": key.trustee_signing_keys if key else None,
+        "key_attestations": _lines("key", key.fingerprint) if key else [],
+        "close_signatures": _lines("close", fingerprint),
         "algorithm": ALGORITHM,
         "ballot_hashes": leaves,
     }

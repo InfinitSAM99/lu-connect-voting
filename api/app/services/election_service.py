@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.election import Candidate, Election, ElectionPosition
-from app.models.voting import ElectionKey
+from app.models.voting import ElectionKey, TrusteeSignature
 from app.schemas.election import ElectionCreateRequest, PositionCreateRequest
 
 logger = logging.getLogger(__name__)
@@ -120,6 +120,18 @@ def _require_ready_for_voting(session: Session, election: Election) -> None:
     missing = [p.title for p in positions if p.id not in covered]
     if missing:
         raise ElectionNotReady(f"No approved candidate for: {', '.join(missing)}")
+    # The key is only as trustworthy as the people who confirmed it: two
+    # different trustees must have signed THIS key's fingerprint.
+    attested = session.execute(
+        select(func.count(func.distinct(TrusteeSignature.trustee))).where(
+            TrusteeSignature.election_id == election.id,
+            TrusteeSignature.kind == "key",
+            TrusteeSignature.subject == key.fingerprint,
+        )
+    ).scalar_one()
+    if attested < 2:
+        raise ElectionNotReady(
+            "Two trustees must sign the election key fingerprint.")
 
 
 def update_election_status(

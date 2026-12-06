@@ -295,3 +295,10 @@ def _make_voting_ready(db_session, election_id):
         {"s": _prior, "e": eid},
     )
     db_session.commit()
+    # Voting needs two trustee signatures over the key fingerprint ("f").
+    for t in (1, 2):
+        db_session.execute(_text(
+            "INSERT INTO trustee_signatures "
+            "(election_id, kind, trustee, subject, signature) "
+            "VALUES (:e, 'key', :t, 'f', 'test-signature')"), {"e": eid, "t": t})
+    db_session.commit()
