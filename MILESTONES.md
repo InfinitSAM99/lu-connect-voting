@@ -2,7 +2,7 @@
 
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
-**Last updated:** 2026-12-06. CI green at **369 passed** on `main` (M7 backend merged in `b9ae813`, audit paging test fix after it). Nothing deployed to production.
+**Last updated:** 2026-12-06. CI green at **369 passed** on `main` (M7 merged in `b9ae813`). The M7 wrap-up patch (`m7-wrapup.patch`: audit gaps and candidate snapshot, +5 tests) is written and applies cleanly; its CI count is **not yet recorded** (expect 374). Nothing deployed to production.
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -180,7 +180,8 @@ All error responses use structured `{"error": "...", "message": "..."}` bodies (
 
 **Audit (M7)**
 - GET /audit (admin): this university's audit log, newest first; filters `election_id`, `before_id`, `limit` (1 to 200, default 50); returns `next_before_id` for paging.
-- Actions recorded (as far as the code shows): `election.created`, `election.status_changed`, `position.added`, `candidate.added`, `candidate.status_changed`, `candidate.deleted`, `students.imported`, `signature.recorded`, `result.submitted`.
+- Actions recorded: `election.created`, `election.status_changed`, `election.voting_opened` (candidate snapshot), `position.added`, `candidate.added`, `candidate.status_changed`, `candidate.deleted`, `students.imported`, `key.uploaded`, `key.tested`, `signature.recorded`, `result.submitted`, and (wrap-up patch) `admin.invited`, `admin.revoked`, `student.activation_resent`. Details hold ids, counts, fingerprints and statuses only: no emails, names of students or secrets.
+- Candidate snapshot: when an election moves to `voting`, `election.voting_opened` stores every position with its approved candidates (ids, numbers, names) and a sha256 digest of the canonical JSON, in the same transaction as the status change. A refused open leaves nothing.
 
 **Candidates (/candidates)**
 - Add, list, transition status and delete (admin, tenant-scoped, only while the election is draft or nominations). `photo_url` must be https.
@@ -394,7 +395,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 4. Client-side sealing: server side DONE in M7 (`/vote/sealed`, format v1, test vector, production guard); the phone app side comes with M8.
 5. Deploy prep (see "Before deploy").
 
-### Milestone 7 — Results & Auditing 🟩 Backend done and merged (CI 369); rehearsal and review pending
+### Milestone 7 — Results & Auditing 🟩 Built; wrap-up patch awaiting CI; rehearsal and review pending
 
 **Built**
 - Phone-side sealing: `POST /elections/{id}/vote/sealed`, ballot format v1 with a fixed test vector, `LU_ALLOW_SERVER_SEALING` (production guard forces it off), tally counts spoiled ballots instead of stopping.
@@ -402,11 +403,10 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 - Audit log: append-only per university table, `GET /audit`, wired into election, position, candidate, student import, signature and result actions. Migration `d5f9c3b7e1a2`.
 
 **Remaining**
-1. ~~Get the patches into `main`~~ — done (`b9ae813`, CI 369). Remove the patch bundles from the repo: `git rm --cached backend-m7.mbox voting-final.mbox`.
-2. Rehearse the full flow with results: generate, key signatures, vote (sealed), close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page.
-3. Audit gaps: admin invites and revocations, key upload and verification, student resend-activation and student session events are not in the log as far as the code shows.
+1. ~~Get the patches into `main`~~ — done (`b9ae813`, CI 369). Apply the wrap-up patch and record its CI count: `git am --3way m7-wrapup.patch` (audit gaps for admin invites, revocations and activation resends; candidate snapshot at voting-open; 5 new tests). Remove the patch bundles from the repo if still tracked: `git rm --cached backend-m7.mbox voting-final.mbox` (done in `e84d694`).
+2. Rehearse the full flow with results: generate, key signatures, vote (sealed), close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page. Tests cover the pieces; a live run has not happened.
+3. Not audited on purpose: student login and session events (student data; the log keeps no student details). Key upload and test were already audited (`key.uploaded`, `key.tested`).
 4. Independent review of the result checks and certification gate (`result_service.py`) together with the crypto files.
-5. Candidate snapshot at voting-open (moved here earlier) is still not built.
 
 ### Milestone 8 — Mobile Apps ⬜ Not Started
 Expo apps for student and admin, sharing a design system and one API client package. Design direction is recorded below. The backend gaps found earlier (a student-facing election list, and a way to see whether the student has voted) are now built: `/students/me/elections`. The app MUST seal ballots on the phone (format v1, `docs/BALLOT_FORMAT.md`, vector `tests/vectors/ballot_v1.json`) using the key and fingerprint from `GET /elections/{id}/key`, and cast with `POST /elections/{id}/vote/sealed`. The server's own sealing is switched off in production, so there is no voting in production without this app.
@@ -455,7 +455,7 @@ The lesson: write tests before declaring a milestone complete, run the FULL suit
 1. **Access token revocation gap:** valid up to 15 min after revocation; mitigated by the status check on every request.
 2. **No refresh token rotation:** deferred to M10 (add reuse detection).
 3. **No device-trust challenge.** Students: latest login wins (2026-12-04); a replaced session triggers an email (efc1ade). Admins can still hold several sessions.
-4. **Audit log partly done (M7):** the `audit_log` table exists and covers election, candidate, import, signature and result actions; admin invites and revocations, key upload and student session events are still only in stdout.
+4. **Audit log (M7, essentially done):** the `audit_log` table covers election, candidate, import, key, signature, result, admin invite and revoke, and activation-resend actions. Student login and session events are not logged (stdout only, by design). The log is only as complete as the code paths that write to it: a new admin action must call `audit_log_service.record`.
 5. **Same email at multiple universities (admins):** since 2026-12-05 consume-code resolves the tenant by email (`tenant_for_admin_email`); an admin at 2+ universities now fails closed. Fix: add university_slug to the request.
 6. ~~No RLS yet~~ - RLS is in place on the test DB (M1c); production is pending deploy.
 9. ~~Election can open with zero approved candidates~~ — fixed in M6 (opening guard).
@@ -638,11 +638,11 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 ## NEXT (in order)
 
 **Handoff 2026-12-06**
-- `main` is green at 369 passed with M7 in. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
+- `main` is green at 369 passed with M7 in (`b9ae813`). The wrap-up patch (`m7-wrapup.patch`, +5 tests, expect 374) still has to be applied and its CI count recorded. Nothing deployed to production. On the phone run pytest one file at a time, never while CI runs.
 - The CI log prints the throwaway JWT keys and ID-hash secret. Harmless, but mask them before the repo goes public.
-- The branch `m7-backend` can be deleted on GitHub (merged).
 
-1. Full ceremony rehearsal with sealed votes and results on a throwaway database (generate, key signatures, vote, close, export with `--structure`, count, sign the result digest, submit, certify, read the public results page).
-2. Student app (M8) with phone-side sealing and the ballot vector test; production voting needs it.
-3. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
-4. Audit gaps (invites, revocations, key upload), TOTP 2FA, deploy prep, decide on making the repo public.
+1. Apply `m7-wrapup.patch`, push to `main`, record the CI count here.
+2. Full ceremony rehearsal with sealed votes and results on a throwaway database.
+3. Student app (M8) with phone-side sealing and the ballot vector test; production voting needs it.
+4. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
+5. TOTP 2FA, deploy prep, decide on making the repo public.
