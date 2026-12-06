@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.models.election import Candidate, Election, ElectionPosition
 from app.models.voting import ElectionKey, TrusteeSignature
-from app.services import result_query
+from app.services import audit_log_service, result_query
 from app.schemas.election import ElectionCreateRequest, PositionCreateRequest
 
 logger = logging.getLogger(__name__)
@@ -141,6 +141,7 @@ def update_election_status(
     election_id: uuid.UUID,
     university_id: uuid.UUID,
     new_status: str,
+    actor_id: uuid.UUID | None = None,
 ) -> Election:
     election = _load_election(
         session, election_id=election_id, university_id=university_id
@@ -178,6 +179,10 @@ def update_election_status(
     old_status = election.status
     election.status = new_status
     session.flush()
+    audit_log_service.record(
+        session, university_id=university_id, actor_id=actor_id,
+        election_id=election.id, action="election.status_changed",
+        detail={"from": old_status, "to": new_status})
     logger.info("Election %s transitioned %s -> %s", election.id, old_status, new_status)
     return election
 

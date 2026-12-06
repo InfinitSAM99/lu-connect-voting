@@ -17,6 +17,7 @@ from app.models.election import Election
 from app.models.voting import ElectionKey, TrusteeSignature
 from app.services import ballot_audit_service as audit
 from app.services import election_service as es
+from app.services import audit_log_service
 from app.services import trustee_signature_service as svc
 from app.services.rate_limit_service import rate_limit
 
@@ -65,6 +66,11 @@ def submit_signature_route(
         result = svc.submit(
             db, election_id=election_id, university_id=caller.university_id,
             kind=body.kind, line=body.signature, subject=body.subject)
+        if result["recorded"]:
+            audit_log_service.record(
+                db, university_id=caller.university_id, actor_id=caller.id,
+                election_id=election_id, action="signature.recorded",
+                detail={"kind": result["kind"], "trustee": result["trustee"]})
         db.commit()
         return result
     except (es.ElectionError, audit.VoteError) as exc:

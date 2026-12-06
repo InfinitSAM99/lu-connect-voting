@@ -24,6 +24,7 @@ from app.schemas.candidate import (
     CandidatePublic,
     CandidateStatusUpdateRequest,
 )
+from app.services import audit_log_service
 from app.services import candidate_service
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,10 @@ def add_candidate_route(
             position_id=position_id,
             data=body,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            election_id=election_id, action="candidate.added",
+            detail={"candidate_id": str(candidate.id), "position_id": str(position_id)})
         db.commit()
     except candidate_service.CandidateError as exc:
         db.rollback()
@@ -146,6 +151,10 @@ def update_candidate_status_route(
             candidate_id=candidate_id,
             new_status=body.status,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            election_id=election_id, action="candidate.status_changed",
+            detail={"candidate_id": str(candidate_id), "to": body.status})
         db.commit()
     except candidate_service.CandidateError as exc:
         db.rollback()
@@ -184,6 +193,10 @@ def delete_candidate_route(
             position_id=position_id,
             candidate_id=candidate_id,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            election_id=election_id, action="candidate.deleted",
+            detail={"candidate_id": str(candidate_id)})
         db.commit()
     except candidate_service.CandidateError as exc:
         db.rollback()

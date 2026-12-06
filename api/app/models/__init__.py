@@ -32,3 +32,6 @@ __all__ = [
 
 from app.models.voting import ElectionKey, VoterParticipation, Ballot, TrusteeSignature, ElectionResult
 __all__ += ["ElectionKey", "VoterParticipation", "Ballot", "TrusteeSignature", "ElectionResult"]
+
+from app.models.audit import AuditLog
+__all__ += ["AuditLog"]

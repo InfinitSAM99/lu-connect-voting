@@ -26,7 +26,7 @@ from app.schemas.election import (
     PositionCreateRequest,
     PositionPublic,
 )
-from app.services import election_service
+from app.services import audit_log_service, election_service
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,10 @@ def create_election_route(
         election = election_service.create_election(
             db, university_id=caller.university_id, data=body
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            election_id=election.id, action="election.created",
+            detail={"name": election.name})
         db.commit()
     except election_service.ElectionError as exc:
         db.rollback()
@@ -159,6 +163,10 @@ def add_position_route(
             university_id=caller.university_id,
             data=body,
         )
+        audit_log_service.record(
+            db, university_id=caller.university_id, actor_id=caller.id,
+            election_id=election_id, action="position.added",
+            detail={"position_id": str(position.id), "title": position.title})
         db.commit()
     except election_service.ElectionError as exc:
         db.rollback()
@@ -188,6 +196,7 @@ def update_status_route(
             election_id=election_id,
             university_id=caller.university_id,
             new_status=body.status,
+            actor_id=caller.id,
         )
         db.commit()
     except election_service.ElectionError as exc:
@@ -220,11 +229,17 @@ class KeyVerifyRequest(BaseModel):
     answer: str
 
 
-def _key_action(db: Session, caller: CurrentMember, action):
+def _key_action(db: Session, caller: CurrentMember, action, *, election_id=None,
+                audit_event=None):
     if not caller.is_founding_admin:
         raise HTTPException(403, detail={"error": "forbidden", "message": "Founding admin only."})
     try:
         result = action()
+        event = audit_event(result) if audit_event else None
+        if event:
+            audit_log_service.record(
+                db, university_id=caller.university_id, actor_id=caller.id,
+                election_id=election_id, action=event[0], detail=event[1])
         db.commit()
         return result
     except election_service.ElectionError as exc:
@@ -239,7 +254,11 @@ def upload_key_route(election_id: uuid.UUID, body: KeyUploadRequest,
     return _key_action(db, caller, lambda: election_key_service.upload_key(
         db, election_id=election_id, university_id=caller.university_id,
         public_key=body.public_key, ceremony=body.ceremony,
-        trustee_signing_keys=body.trustee_signing_keys))
+        trustee_signing_keys=body.trustee_signing_keys),
+        election_id=election_id,
+        audit_event=lambda r: ("key.uploaded", {
+            "fingerprint": r["fingerprint"],
+            "trustee_keys": r["trustee_signing_keys_on_file"]}))
 
 
 @router.post("/{election_id}/key/challenge")
@@ -256,4 +275,7 @@ def key_verify_route(election_id: uuid.UUID, body: KeyVerifyRequest,
                      db: Session = Depends(get_db)):
     return _key_action(db, caller, lambda: election_key_service.verify_challenge(
         db, election_id=election_id, university_id=caller.university_id,
-        answer=body.answer))
+        answer=body.answer),
+        election_id=election_id,
+        audit_event=lambda r: ("key.tested", {"fingerprint": r["fingerprint"]})
+        if r.get("tested") else None)

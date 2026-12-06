@@ -14,6 +14,7 @@ from app.api.deps import CurrentMember, require_admin
 from app.api.routes.observer import _tenant_from_election
 from app.models.election import Candidate, Election, ElectionPosition
 from app.models.voting import ElectionKey, ElectionResult, TrusteeSignature
+from app.services import audit_log_service
 from app.services import ballot_audit_service as audit
 from app.services import election_service as es
 from app.services import result_query
@@ -59,6 +60,11 @@ def submit_result_route(
         out = svc.submit_result(
             db, election_id=election_id, university_id=caller.university_id,
             result=body.result)
+        if out["recorded"]:
+            audit_log_service.record(
+                db, university_id=caller.university_id, actor_id=caller.id,
+                election_id=election_id, action="result.submitted",
+                detail={"digest": out["digest"]})
         db.commit()
         return out
     except (es.ElectionError, audit.VoteError) as exc:

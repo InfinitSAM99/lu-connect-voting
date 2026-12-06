@@ -168,21 +168,19 @@ def test_signatures_on_two_different_results_do_not_add_up(
         client, db_session, make_founding_admin):
     c = _closed(client, db_session, make_founding_admin)
     first = _submit(client, c).json()["digest"]
+    # A second result that is consistent (totals add up) but different:
+    # the Treasurer's one vote moved to "skipped".
     other = copy.deepcopy(c["result"])
-    p2 = list(other["positions"])[1]
-    other["positions"][p2]["skipped"] = 1                  # same totals, new object
-    other["positions"][p2]["candidates"] = dict(other["positions"][p2]["candidates"])
-    # A second, different but consistent result: swap who got the p1 votes.
-    p1 = list(other["positions"])[0]
-    a, b = list(other["positions"][p1]["candidates"])
-    other["positions"][p1]["candidates"][a], other["positions"][p1]["candidates"][b] = (
-        other["positions"][p1]["candidates"][b], other["positions"][p1]["candidates"][a])
-    second = _submit(client, c, other).json()["digest"]
-    if second == first:
-        pytest.skip("swap produced the same result")
+    treasurer = other["positions"][str(c["ids"]["p2"])]
+    treasurer["candidates"][str(c["ids"]["c2"])] = 0
+    treasurer["skipped"] = 2
+    r = _submit(client, c, other)
+    assert r.status_code == 200, r.text
+    second = r.json()["digest"]
+    assert second != first
     assert _sign_result(client, c, 1, first).status_code == 200
     assert _sign_result(client, c, 2, second).status_code == 200
-    assert _certify(client, c).status_code == 409           # 1 + 1, not 2 on one digest
+    assert _certify(client, c).status_code == 409      # 1 + 1, not 2 on one digest
 
 
 def test_archived_without_a_signed_result_publishes_nothing(
