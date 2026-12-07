@@ -3,7 +3,7 @@
 **Repository:** https://github.com/InfinitSAM99/lu-connect-voting
 **Owner:** InfinitSAM99 (LU INFINIT)
 **Front-end repo:** https://github.com/InfinitSAM99/lu-infinit-apps (private). Its MILESTONES.md tracks the apps; this file stays the source of truth for the backend.
-**Last updated:** 2026-12-07. CI green at **374 passed** on `main` (`c42d004`: M7 backend plus the audit and candidate-snapshot wrap-up). Nothing deployed to production.
+**Last updated:** 2026-12-07. CI green at **377 passed** on `main` (`58d5e29`, public university list; the commit before it, `c42d004`: M7 backend plus the audit and candidate-snapshot wrap-up). Nothing deployed to production.
 
 This file is the single source of truth for what has been built, what was decided, what is pending, and why. Update it at the end of every milestone. Do not let it go stale. Commands live in DEVELOPMENT.md, not here.
 
@@ -12,7 +12,7 @@ This file is the single source of truth for what has been built, what was decide
 ## Current State (as of 2026-12-06)
 
 ### Infrastructure
-- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **Thirteen newer migrations are NOT applied** (see "Before deploy").
+- **Production database:** Neon PostgreSQL, project `ep-curly-band-bdev52ij-pooler` (neondb), revision `5dbf6ead3d27` per `alembic current`. **SUPERSEDED 2026-12-07: all 14 newer migrations were applied to production by accident, see the update at the end of this file.**
 - **Test database:** Neon PostgreSQL, isolated project `ep-mute-pond-be84y6c5-pooler` (neondb). The test suite runs `alembic upgrade head` on it, so it is at head `d5f9c3b7e1a2` since the M7 CI run (confirm with `alembic current` against the test URL). The `lu_app` role exists on this database ONLY (created by hand 2026-12-04).
 - **Backend host:** Render — configured, not yet deployed.
 - **Repo:** `main` is the working branch, all work pushed (`origin/main` = `51da78c`). The branch `claude/seal-ballot-box` was merged in `c7a81d1`; delete it on GitHub if it still exists. The repository is private for now (a public-release checklist is under Parked Plans).
@@ -648,3 +648,29 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 2. Apply `rehearsal.patch`, create a throwaway Neon database, run `python scripts/rehearsal.py` (see `docs/REHEARSAL.md`) and fix whatever it finds.
 3. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
 4. TOTP 2FA, deploy prep, decide on making the repo public.
+
+## Update 2026-12-07 (end of session): university picker, accidental production upgrade
+
+Built (commit 58d5e29, CI green at 377 passed, 3 new tests):
+- Migration e6a0d4b8f2c3 (head, 19 migrations in all): SECURITY DEFINER function public_university_list() returning only name and slug, pinned search_path, execute revoked from PUBLIC and granted to lu_app. Needed because RLS on universities hides every row from a request with no tenant.
+- Public route GET /universities (30 per minute per IP): list of {name, slug}, ordered by name. app/api/routes/universities.py, tests/test_universities.py.
+- database/kenya_universities.csv: 47 rows (37 public chartered and specialised universities, 10 constituent colleges and institutions) from the owner's list; columns slug, name, category, alt_abbreviation. Slugs are our own lowercase abbreviations (for example ku, uon, jooust, ndu-k), unique, NEVER renamed (login key). Private universities are NOT included yet.
+- api/scripts/seed_universities.py: loads slug, name and country with ON CONFLICT (slug) DO NOTHING, as the owner role, needs --yes, reads the URL from SEED_DATABASE_URL (or --env NAME), never prints it. KNOWN BUG: its production guard compares SEED_DATABASE_URL with the session's DATABASE_URL, so it blocks the right target when DATABASE_URL is the throwaway. Fix: read the production URL from .env instead.
+- Eligibility is unchanged: the picker only fills the list. Only students imported by an admin (POST /students/import) can get a link, and only ACTIVE ones. Pending students use the activation token first.
+
+INCIDENT 2026-12-07: a plain 'alembic upgrade head' ran against PRODUCTION. The throwaway URL had not loaded (read -s captured nothing), and alembic fell back to DATABASE_URL in api/.env. Production went from 5dbf6ead3d27 to e6a0d4b8f2c3, all 14 migrations applied cleanly. Nothing was deployed and production held no real elections or votes. Schema fingerprint of production vs test afterwards: IDENTICAL.
+- STILL OPEN: the fingerprint script does not cover roles. Production probably has NO lu_app role, so the grants in a7d2e5b8c1f4 (wrapped in IF EXISTS) were skipped. Check read-only (does lu_app exist, how many grants), then create lu_app by hand and add the grants with a NEW migration or a reviewed manual GRANT. Never edit an applied migration.
+- Deploy checklist: the 'apply migrations' step is now done on production. Creating lu_app, switching DATABASE_URL to lu_app, and the rest are still open.
+- Safety: alembic reads the DATABASE_URL environment variable first and falls back to api/.env, which holds PRODUCTION. Before ANY alembic or seed command, print the masked host and confirm it. Hosts to avoid: ep-curly-band (production), ep-mute-pond (CI test). Consider renaming the production line in .env so it cannot be reached by accident.
+- Env file pattern: a file with 'export DATABASE_URL=...' (the word export is required), then source it, then the masked-host check, then delete the file.
+
+Throwaway rehearsal database (Neon project lu-rehearsal-2): created empty, lu_app created by hand (password generated locally, saved only to ~/lu_app.pw mode 600, delete after use), alembic upgrade head to e6a0d4b8f2c3, lu_app has 47 grants. Seeding the 47 universities was NOT yet confirmed. An earlier throwaway project held 4 test ballots (append-only, undeletable): discard it.
+
+Next, in order:
+1. Check lu_app on production (see INCIDENT) and decide the fix.
+2. Seed the throwaway database (47 rows expected), verify with SELECT count(*) FROM public_university_list(). Fix the seed script guard.
+3. Start the backend against the throwaway database in dev mode (no Resend key, so import returns activation tokens), as lu_app if possible. Needs docs/REHEARSAL.md and .env.example (not yet read this session).
+4. Import one test student, log in from the LU Vote app on the phone.
+5. Run api/scripts/rehearsal.py, then independent security review, as listed above.
+
+Working rules learned: inside proot Ubuntu, ~ is /root; use /data/data/com.termux/files/home/lu-connect-voting/api there. The venv works only in Ubuntu. Node and git run in plain Termux. The CI run on 58d5e29 is 377 passed.
