@@ -36,7 +36,12 @@ def main() -> int:
     if not url:
         print(f"Environment variable {args.env} is not set.")
         return 2
-    prod = os.environ.get("DATABASE_URL")
+    prod = None
+    envfile = Path(__file__).resolve().parents[1] / ".env"
+    if envfile.exists():
+        for line in envfile.read_text().splitlines():
+            if line.startswith("DATABASE_URL="):
+                prod = line.split("=", 1)[1].strip().strip('"')
     if prod and url == prod and not args.i_know_this_is_production:
         print("Target looks like DATABASE_URL (production). Add --i-know-this-is-production to continue.")
         return 2
