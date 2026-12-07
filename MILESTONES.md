@@ -411,7 +411,7 @@ Add, approve, reject, withdraw, delete; frozen once voting is near. `photo_url` 
 4. Independent review of the result checks and certification gate (`result_service.py`) together with the crypto files.
 
 ### Milestone 8 — Mobile Apps ⬜ Not Started
-Expo apps for student and admin, sharing a design system and one API client package. Status 2026-12-07: in progress in the separate repo `lu-infinit-apps` (LU Vote, LU Vote Admin, LU Infinit HQ). `@lu/seal` reproduces `ballot_v1.json` exactly (12 tests) and `@lu/api` is written (12 tests against a fake server). Next: design tokens, then the Expo student app. Design direction is recorded below. The backend gaps found earlier (a student-facing election list, and a way to see whether the student has voted) are now built: `/students/me/elections`. The app MUST seal ballots on the phone (format v1, `docs/BALLOT_FORMAT.md`, vector `tests/vectors/ballot_v1.json`) using the key and fingerprint from `GET /elections/{id}/key`, and cast with `POST /elections/{id}/vote/sealed`. The server's own sealing is switched off in production, so there is no voting in production without this app.
+Expo apps for student and admin, sharing a design system and one API client package. Status 2026-12-07: in progress in the separate repo `lu-infinit-apps` (LU Vote, LU Vote Admin, LU Infinit HQ). `@lu/seal` reproduces `ballot_v1.json` exactly (12 tests) and `@lu/api` is written (12 tests against a fake server). Design tokens are done and the sealing was verified on a phone (test app). Next: the real Expo student screens. Design direction is recorded below. The backend gaps found earlier (a student-facing election list, and a way to see whether the student has voted) are now built: `/students/me/elections`. The app MUST seal ballots on the phone (format v1, `docs/BALLOT_FORMAT.md`, vector `tests/vectors/ballot_v1.json`) using the key and fingerprint from `GET /elections/{id}/key`, and cast with `POST /elections/{id}/vote/sealed`. The server's own sealing is switched off in production, so there is no voting in production without this app.
 
 ### Milestone 9 — LU INFINIT Owner Platform ⬜ Not Started
 Web dashboard first (tables, filters, big screens), mobile companion later.
@@ -644,7 +644,7 @@ If `from app...` imports fail with ModuleNotFoundError, you are either not in Ub
 - The CI log prints the throwaway JWT keys and ID-hash secret. Harmless, but mask them before the repo goes public.
 - Production voting is impossible until the phone app seals ballots (server sealing is forced off in production).
 
-1. Student app (M8) in the `lu-infinit-apps` repo: the sealing module and API client are done; next the design tokens, then the Expo app (login, election list, ballot, receipt).
+1. Student app (M8) in the `lu-infinit-apps` repo: the sealing module and API client are done; design tokens done and sealing verified on a phone; next the real Expo screens (login, election list, ballot, receipt).
 2. Apply `rehearsal.patch`, create a throwaway Neon database, run `python scripts/rehearsal.py` (see `docs/REHEARSAL.md`) and fix whatever it finds.
 3. Independent security review: `ballot_crypto.py`, `ballot_format.py`, `key_split.py`, `signing.py`, `tally.py`, `result_service.py`, limitation 27, the sealing trigger.
 4. TOTP 2FA, deploy prep, decide on making the repo public.
