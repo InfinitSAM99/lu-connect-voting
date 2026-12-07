@@ -674,3 +674,25 @@ Next, in order:
 5. Run api/scripts/rehearsal.py, then independent security review, as listed above.
 
 Working rules learned: inside proot Ubuntu, ~ is /root; use /data/data/com.termux/files/home/lu-connect-voting/api there. The venv works only in Ubuntu. Node and git run in plain Termux. The CI run on 58d5e29 is 377 passed.
+
+## Update 2026-12-07 (late): incident resolved, throwaway backend, first phone login
+
+INCIDENT RESOLVED. Production (ep-curly-band) is at head e6a0d4b8f2c3 (accidental upgrade, see above). Production had NO lu_app role, so the grants skipped by the IF EXISTS guards were never applied. Fixed by hand: created lu_app (NOSUPERUSER NOBYPASSRLS, password generated locally, saved to ~/lu_prod.pw in Ubuntu, mode 600; move it to Render at deploy, then delete the file) and ran api/scripts/grant_lu_app.py --yes (17 tables, 6 functions). The production grants dump matched the throwaway database line for line.
+- api/scripts/grant_lu_app.py (commit 40f0a2a): grants only, never creates the role, reads the lists from the migration files plus trustee_signatures, election_results, audit_log and public_university_list(). Modes: --dump (read only), --yes. Prints the masked host first.
+- ALSO BY ACCIDENT: the 47 universities were seeded into PRODUCTION (the old seed guard compared against the session DATABASE_URL, which was the throwaway). Production now holds 49 universities: the 47 plus two old test rows, Test Uni A (17 members) and Test Uni B (1 member), from 2026-12-03. Not deleted (RESTRICT keys). They show in the picker.
+- seed_universities.py guard now reads the production URL from api/.env (tested: production refused, throwaway allowed).
+- DECISION: before deploy, create a FRESH production Neon project and run everything once on purpose (migrations, lu_app role, grant_lu_app.py, seed), instead of cleaning this one.
+
+Throwaway rehearsal database (Neon, ep-aged-waterfall): empty project, lu_app created, migrated to e6a0d4b8f2c3, 47 universities seeded. The earlier throwaway (ep-nameless-shadow) held 4 undeletable test ballots: discard it.
+Run the backend on it (Ubuntu, from /data/data/com.termux/files/home/lu-connect-voting/api): source ~/throwaway.env and ~/throwaway-backend.env with set -a, check the masked host, then uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers. ~/throwaway-backend.env holds fresh RS256 keys and an ID-hash secret (made by ~/make-backend-env.py). LU_RESEND_API_KEY must stay empty (dev mode: import returns activation tokens, no email). The server runs as the owner role, not lu_app, so RLS is not yet exercised in the phone test.
+Test student: ~/import-test-student.py <email> (run with PYTHONPATH=. from api/) creates a founding admin for slug ku and imports one student, printing the activation token. Founding admins are created by hand until M9.
+RESULT: the phone app logged in against it (picker, activation token, Elections screen). Real email is NOT set up: no Resend key, no verified sending domain, LU_STUDENT_LINK_BASE_URL empty (the email then shows the raw token). The email text still says 'LU-Connect Voting'.
+docs/REHEARSAL.md and api/scripts/rehearsal.py do NOT exist in the repo: rehearsal.patch was never applied.
+
+Working rules: inside proot Ubuntu ~ is /root, use the full /data/data/com.termux/files/home path. Never run alembic or seed before printing the masked host: an unset DATABASE_URL falls back to api/.env, which is PRODUCTION. Never show a script without the cat > file << 'EOF' line that saves it.
+
+Next, in order:
+1. Front end: election list, ballot, receipt screens (see the front-end MILESTONES). Needs an election in 'voting' on the throwaway backend.
+2. Find or recreate the rehearsal patch, then run the ceremony rehearsal on the throwaway database.
+3. Real email: Resend account, verified domain, key in Render only.
+4. Independent security review, TOTP 2FA, deploy on a fresh production project.
